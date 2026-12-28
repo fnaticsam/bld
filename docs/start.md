@@ -1,0 +1,117 @@
+# From nothing to the first question on your phone
+
+You need one Linux or Mac computer that stays on, a phone, and a free [Tailscale](https://tailscale.com) account. Tailscale is a private network between your own devices. bld never uses a public address.
+
+## 1. Look at what is missing
+
+**On a new Mac,** the first `git` or `./bld` opens Apple's installer for the command line tools, often behind the Terminal window. Click **Install**, then **Agree** to Apple's licence, wait until it is done, and run the command again.
+
+Get this repository, open a terminal in its folder and run:
+
+```sh
+./bld check
+```
+
+Each line says `working`, `off`, `old`, `missing` or `broken`, or `note` for something only you can judge, with the command that helps below it. bld names these commands and never runs them for you. You need Node 26, pnpm, Python 3.9, tmux and Claude Code. Ultimate also asks for Git 2.54; Ubuntu 26.04 brings 2.53, and the line for Git shows how to get the newer one.
+
+**Homebrew,** which most lines for a Mac need, has a line of its own when it is missing. Its installer ends with "Next steps": run the lines it prints there, then open a new terminal. Later, `brew install` can ask whether to go on: answer `y`.
+
+Ultimate is a second agent, and you can do without it. To use it, install it with `npm install -g ultimate`, with `sudo` in front if the line for it in check has that.
+
+**Log in to Tailscale before setup:** `sudo tailscale up` on Linux, in the Tailscale app on a Mac.
+
+The installer of Claude Code can end with a line of its own that puts `claude` on your PATH. Run that line too, then open a new terminal.
+
+Sign in to your agents as usual, for example by running `claude` once. bld never touches those logins.
+
+**On a Mac,** do all of this in the Terminal app on the Mac's own screen, not over ssh. Over ssh the Keychain is locked and Claude Code reads as signed out.
+
+## 2. Set it up
+
+```sh
+./bld setup
+```
+
+Setup opens a page in your browser and leads you through it. Keep the terminal open until it is done: the page only takes your choices, and the terminal does the work. Page closed? Press Enter in the terminal, and it opens again where you were. Only this computer can open the page, and it ends with setup.
+
+**No browser on this computer,** as on a server that you reach over ssh? Setup prints one `ssh` line. Run it on your own computer, then open the address below it there. Do that only on a computer that is yours alone.
+
+**Rather without a browser?** `./bld setup --terminal` asks for the same choices in the terminal. On a Mac over ssh, setup does that by itself. In the terminal, setup ends before your phone and the first question, so do steps 3 to 5 yourself.
+
+It asks for:
+
+- your projects. Setup lists the ones it finds, and you can choose another folder of your home. In the terminal, write their numbers or names, with commas between them, or a full path like `/home/you/projects/shop`; a project outside your home that setup did not find can be named only there. It finds folders with a `.git` that Claude Code knows, that are in your terminal's folder, or that are in a usual place such as `~/projects`, `~/code` or `~/GitHub`. It does not look in Documents, Desktop or Downloads;
+- which agents you use in these projects: Claude Code, Ultimate or both. Codex comes later;
+- in the terminal only: a fixed port for each project's Ultimate, and your Tailscale login. Take what it offers, as the page does;
+- the devices that may open bld: your phone and your laptop. A phone that is not in Tailscale yet comes later, in step 4. While Tailscale is off or not signed in on this computer, `bld setup --terminal` still goes on without a phone. **Never choose a computer that runs agents.** A program there could open bld in your name;
+- whether Claude Code lanes may use six bld commands without asking you: send, read, reply, ask, withdraw and verify. If you say no, a lane that wants to reply waits for you in its terminal;
+- whether you want the three starter skills: Grill Me, Quiet UI and Feedback. Setup links them for the agents you chose, and leaves a skill of your own with the same name alone. Say no at a later setup and the links go.
+
+The first setup downloads about 700 MB from npm and GitHub. If that breaks off, run it again: what is already downloaded is kept.
+
+Then the terminal shows every file it will change, with one line on each, and the full path of each project you chose. What counts is what stands there, not the page. With `--terminal`, answer `all` to read every line of the new files. Nothing is written until you say yes and type this computer's password, in the terminal and never on a page. The system itself asks for the password, through `sudo`, and bld never sees it. Without this password nobody can say yes here. Where `sudo` asks for no password, as on many cloud computers, setup says so and goes on: an agent there could do what you do. `bld undo` never asks for a password.
+
+Run setup, undo and `bld service` in a terminal of your own, never through an agent. You can run it again at any time, also to change an answer.
+
+**On a Mac,** macOS says twice during setup that "env" can run in the background. That is bld: its window and its terminals. Leave it on in System Settings > General > Login Items & Extensions, under App Background Activity.
+
+The page then goes on with your phone, the first question, and what is left for you: steps 3 to 5 below. You can skip that there and do it later.
+
+Open a new terminal afterwards. If `bld` is not found there, add `~/.local/bin` to your PATH.
+
+## 3. Finish what only you can do
+
+Setup ends with a list, "Left for you". `bld check` shows it again.
+
+**On Linux**
+
+- `sudo tailscale serve ...` gives bld its private address. Copy the whole line from `bld check`.
+
+**On a Mac**
+
+- `sudo pmset -c sleep 0` keeps the Mac awake on mains power. `bld check` also says how to get your old value back.
+- Keep a MacBook plugged in and its lid open. A closed MacBook sleeps and every lane stops. `sudo pmset -a disablesleep 1` prevents that too, but a closed MacBook at work gets warm and an unplugged one runs empty. `sudo pmset -a disablesleep 0` takes it back.
+- After a restart, also one by a macOS update, log in on the Mac's screen. The window comes back then.
+
+## 4. Open it on your phone
+
+1. Install Tailscale on the phone and log in with the same account.
+2. Tell bld that this phone may open it.
+   - **With a Mac:** run `bld phone add` in the Mac's terminal. If bld does not know the phone yet, choose it from the list and agree to the new list of devices. Then the system asks for the Mac's password, the window starts again if it has to, and bld shows a code that works once, for five minutes.
+   - **With Linux:** if you did not choose the phone in setup, run `bld phone add` and choose it now. It needs no code. Where `sudo` asks for no password, run `bld setup` again instead and choose it there.
+3. Run `bld check` in a second terminal. The line `private address` shows an address that starts with `https://`. Open it on the phone.
+4. **iPhone:** open the address in Safari, tap Share, then **Add to Home Screen**, and leave **Open as Web App** on. From now on open bld from that icon: only there can an iPhone show alerts.
+5. **Only with a Mac:** type the code in bld on the phone, inside the Home Screen app. If the five minutes are over, run `bld phone add` again.
+6. In bld on the phone, open Settings, then Notifications, and switch on **Notify this device**.
+
+## 5. Your first question
+
+Did you say yes in setup when it asked whether your phone may answer Claude Code? Then go on with the lane. If not, type this yourself, in a terminal without an agent:
+
+```sh
+bld answers on
+```
+
+This switch is for Claude Code. Ultimate has none: a device you let in can answer its agents, write to them and pause them at once.
+
+Start a lane. It keeps running when you close the terminal:
+
+```sh
+bld start garden ~/projects/garden
+```
+
+Tell the agent: "Ask me through bld whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
+
+Something does not work? See [help](help.md).
+
+## More than one computer
+
+One window can also show the Claude Code lanes of your other computers, over the ssh you have: see [several computers](computers.md).
+
+## Updating
+
+In bld's folder, run `git pull` and then `./bld setup`. It offers your old answers again. Your lanes keep running, except one that was started from inside the window: it ends when the window restarts, and setup names it and asks you first. The address on your phone stays the same. The first page after an update can take some seconds.
+
+## Taking it away
+
+`bld undo` puts back every file that setup changed (from settings that you changed since, it takes only what bld had added, and keeps a copy) and removes the window and its service. It ends the lanes that run in bld's terminals, after it has named them; go on with a Claude Code session with `claude --resume` in its folder. Your agents' chats and logins stay. It asks before it deletes the notebook with your messages and questions and the window's own chats, and it names everything that it leaves. It deletes only what setup noted as made by bld.

@@ -1,0 +1,11 @@
+#!/usr/bin/env -S python3 -IS
+"""The questions of bld, in the form the window reads. People and agents use `bld ask` and `bld answers`."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from bldlib import questions  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(questions.for_window(sys.argv[1:]))

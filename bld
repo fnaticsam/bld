@@ -1,0 +1,81 @@
+#!/usr/bin/env -S python3 -IS
+"""bld: lanes, messages between them, and their questions on your phone."""
+import importlib
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from bldlib import store  # noqa: E402
+
+COMMANDS = {
+    'setup': 'setup', 'check': 'setup', 'undo': 'setup', 'service': 'setup',
+    'start': 'lanes', 'open': 'lanes', 'lanes': 'lanes', 'feed': 'lanes',
+    'send': 'messages', 'read': 'messages', 'reply': 'messages', 'verify': 'messages', 'messages': 'messages', 'health': 'messages',
+    'ask': 'questions', 'withdraw': 'questions', 'answers': 'questions',
+    'tell': 'owner', 'collect': 'ultimate', 'taken': 'ultimate', 'lane-message': 'ultimate',
+    'phone': 'phone', 'hook': 'hook',
+    'computers': 'computers', 'far': 'far', 'join': 'setup', 'leave': 'setup',
+}
+HELP = '''bld, for you
+  bld setup | check | undo        install, test and remove it
+  bld setup --terminal            the same setup, with its questions in the terminal
+  bld start NAME | open NAME      start a lane, or look at it
+  bld lanes                       what is running
+  bld answers on | off            let your phone answer Claude Code
+  bld phone add | list | remove   let in a phone, with a code on a Mac
+  bld computers [add | remove NAME]   lanes of other computers in this window
+  bld join MAIN CODE | leave      on another computer: let MAIN in, or out
+
+bld, for agents
+  bld send LANE < FILE | read | reply ID < FILE
+  bld ask < question.json | withdraw ID | verify ID
+'''
+
+NOT_SURE = 'But the disk did not confirm it: after a power cut '
+NOT_OUT = 'The disk did not confirm that nobody is let in here any more: after a power cut a computer that was shut out could come in again.'
+UNSURE = {  # When `store.unsure`.
+    **dict.fromkeys(('send', 'reply', 'lane-message'), 'The message is saved, so do not send it again. But the disk did not confirm it: a power cut now could take it away.'),
+    'ask': 'The question is saved, so do not ask it again. But the disk did not confirm it: a power cut now could take it away.',
+    'withdraw': 'The question is closed. But the disk did not confirm it: a power cut now could open it again.',
+    **dict.fromkeys(('setup', 'join'), f'What bld has changed so far counts now. {NOT_SURE}an earlier choice could count again, also about who may come in. Run the same command again.'),
+    'leave': f'{NOT_OUT} Run again: bld leave',
+    'undo': f'{NOT_OUT} Look then in the folder of bld, which was at {store.home()}, whether main.word is there. If it is, delete that file.',
+    'phone remove': f'That device is out. {NOT_SURE}it could come in again. Look then with: bld phone list',
+    'computers remove': f'That computer is out of this window. {NOT_SURE}it could be in it again. Look then with: bld computers',
+    'answers off': f'Answers to Claude Code from the phone are off. {NOT_SURE}they could be on again. Run again: bld answers off',
+}
+
+
+def main(arguments):
+    if not arguments or arguments[0] in ('-h', '--help', 'help'):
+        print(HELP, end='')
+        return 0
+    name, *rest = arguments
+    if name not in COMMANDS:
+        print(f'bld: there is no command "{name}". Run: bld help', file=sys.stderr)
+        return 2
+    module, whole = importlib.import_module('bldlib.' + COMMANDS[name]), False
+    try:
+        code = getattr(module, 'command_' + name.replace('-', '_'))(rest) or 0
+        whole = name != 'undo'  # Undo names itself what else it could not do.
+    except store.Refused as error:
+        print(f'bld: {error}', file=sys.stderr)
+        code = 2
+    except store.sqlite3.Error as error:
+        if name not in ('send', 'reply', 'lane-message') or not hasattr(error, 'maybe'):
+            raise
+        print(f'bld: Not confirmed: saving the message ended with an error ({error}), but it may be saved. Before you send it again, look whether it is there: bld messages. If you cannot look, do not send it again and tell the owner.', file=sys.stderr)
+        code = 1
+    except KeyboardInterrupt:
+        print(f'\nStopped. {store.stopped}'.rstrip(), file=sys.stderr)
+        code = 130
+    finally:  # What was done counts also when the command then refused, was stopped or failed.
+        said = UNSURE.get(name) or UNSURE.get(' '.join([name, *rest[:1]]))
+        if said and (store.out or store.unsure and (whole or name in ('setup', 'join'))):
+            print(said)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,6 @@
+{
+  "name": "bld",
+  "version": "0.1.0",
+  "description": "Messages between your agent lanes, and their questions on your phone. Needs the bld program.",
+  "license": "MIT"
+}

@@ -1,0 +1,11 @@
+#!/usr/bin/env -S python3 -IS
+"""The chat of a lane on another computer, as the window reads it: lane-chat NAME ARGUMENT."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from bldlib import computers  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(computers.command_chat(sys.argv[1:]))

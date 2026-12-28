@@ -1,0 +1,11 @@
+#!/usr/bin/env -S python3 -IS
+"""What the window calls for terminals. It must stay a regular file that nobody else can write: the window refuses a link."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from bldlib import owner
+
+if __name__ == '__main__':
+    sys.exit(owner.window(sys.argv[1:]))

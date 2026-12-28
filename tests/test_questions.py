@@ -1,0 +1,73 @@
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import tests  # The guard, before all of bld.
+from bldlib import lanes, phone, questions, setup, store
+
+KEYS = ['11111111-1111-4111-8111-11111111111%d' % at for at in range(2)]
+BODY = ('{"context":"","approval":null,"questions":[{"question":"Now?","multiSelect":false,"options":['
+        '{"label":"Yes","description":"","recommended":true,"picture":null},{"label":"No","description":"","recommended":false,"picture":null}]}]}')
+
+
+class Answers(unittest.TestCase):
+    def test_what_bld_cannot_tell_about_who_asks_is_a_no(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=os.path.join(home, 'bld')), store.notebook() as db:
+            for chain, words, right in (([7, 1], ['-zsh'], True), ([7], ['-zsh'], False), ([7, 1], None, False), ([7, 1], ['claude'], False), ([7, 1], ['', ''], False)):
+                with mock.patch.multiple('bldlib.procs', MAC=False, ancestors=lambda: chain, arguments=lambda pid: words if pid > 1 else None, program=lambda pid: None, at_a_terminal=lambda: True):
+                    self.assertEqual((questions._by_owner(db), phone._typed_by_a_person()), (right, right), (chain, words))
+
+    def test_without_a_notebook_an_agent_is_known_by_its_program_and_a_tool_manager_is_none(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home), mock.patch.multiple('bldlib.procs', above=lambda: {7: ['helper']}, at_a_terminal=lambda: True):
+            with open(home + '/settings.json', 'w') as file:
+                file.write('{"claude_program": "/x/bin/volta-shim"}')
+            for program, code in ((None, None), ('/bin/zsh', None), ('/x/bin/volta-shim', None), ('/home/x/.local/share/claude/versions/2.1.9', 'owner_only'), ('/x/claude (deleted)', 'owner_only'),
+                                  ('/opt/homebrew/Caskroom/claude-code/2.1.9/claude', 'owner_only')):
+                with mock.patch('bldlib.procs.program', return_value=program):
+                    try:
+                        self.assertEqual((setup._only_owner('bld undo'), code), (None, None), program)
+                    except store.Refused as refused:
+                        self.assertEqual(refused.code, code, program)
+
+    def test_only_the_window_answers_and_only_once(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=os.path.join(home, 'bld')), \
+                mock.patch('bldlib.caller._window') as allowed, mock.patch('bldlib.questions._reachable') as reachable, \
+                mock.patch('bldlib.messages.save') as save, mock.patch('bldlib.messages.wake'), store.notebook() as db:
+            db.execute("INSERT INTO items (id, revision, kind, lane, session, body, state, created) VALUES ('I', 'R', 'ask', 'L', 'S', ?, 'open', 1)", (BODY,))
+
+            def give(key=KEYS[0], revision='R', choice=0):
+                return questions.answer(db, 'I', revision, key, [[choice]], [None], 'owner')
+
+            def refused(code, **changed):
+                with self.assertRaises(store.Refused) as error:
+                    give(**changed)
+                self.assertEqual(error.exception.code, code)
+            allowed.return_value = False
+            refused('forbidden')
+            allowed.return_value = True
+            refused('host_unavailable')
+            db.execute('INSERT INTO switch VALUES (1, ?)', (time.time() + 60,))
+            reachable.return_value = False
+            refused('terminal_only')
+            reachable.return_value = True
+            refused('stale_card', revision='old')
+            save.assert_not_called()
+            self.assertEqual(give(), give())
+            refused('key_conflict', choice=1)
+            refused('already_settled', key=KEYS[1])
+            self.assertEqual((save.call_count, save.call_args[1]['to_session']), (1, 'S'))
+
+    def test_a_question_keeps_its_lane_when_the_computer_changes_its_name(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=os.path.join(home, 'bld')), \
+                mock.patch('bldlib.questions._reachable', return_value=True), mock.patch('bldlib.lanes._claude_sessions', return_value=[]), \
+                mock.patch('socket.gethostname') as name, store.notebook() as db:
+            name.return_value = 'Garden-Mac.local'
+            lanes._save_lane(db, 'L', 'claude', 'garden', home, True)
+            db.execute("INSERT INTO items (id, revision, kind, lane, session, body, state, created) VALUES ('I', 'R', 'ask', 'L', 'S', ?, 'open', ?)",
+                       (BODY, time.time()))
+            name.return_value = 'garden-mac.example.net'
+            card = questions.cards(db)[0]
+            self.assertEqual(card['host'], lanes.feed(db)['lanes'][0]['host'])
+            self.assertEqual(card['qid'], 'Garden-Mac.local:ask:I')
