@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bldlib import repos, store
 
+SCRATCH = re.compile(r'\.new-[0-9a-f]{24}')
 PARTS = ['usage', 'code', 'changes', 'machines']
 SUMMARY_LIMIT = 256 * 1024
 STATE_LIMIT = 32 * 1024 * 1024
@@ -163,12 +164,27 @@ def _active(path, directory):
     raise Disabled
 
 
+def _agreed():
+    # Switching off can fail to leave its marker and to stop this run. The saved answer still counts.
+    if _json(os.path.join(store.home(), 'settings.json'), SUMMARY_LIMIT).get('telemetry') is not True:
+        raise Disabled
+
+
+def _tidy(directory):
+    """Remove what a run that was killed left half written. The lock is held, so no other run is writing."""
+    with os.scandir(directory) as entries:
+        left = [entry.name for entry in entries if SCRATCH.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)]
+    for name in left:
+        os.unlink(name, dir_fd=directory)
+
+
 def _encode(value):
     return json.dumps(value, separators=(',', ':'), allow_nan=False).encode('ascii') + b'\n'
 
 
 def _save(path, directory, name, data):
     _active(path, directory)
+    _agreed()
     scratch = '.new-' + secrets.token_hex(12)
     fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | PLAIN, 0o600, dir_fd=directory)
     try:
@@ -177,6 +193,7 @@ def _save(path, directory, name, data):
             file.flush()
             os.fsync(file.fileno())
         _active(path, directory)
+        _agreed()
         os.replace(scratch, name, src_dir_fd=directory, dst_dir_fd=directory)
     finally:
         with contextlib.suppress(FileNotFoundError):
@@ -314,7 +331,6 @@ def _collect(path, directory, stop):
                 if summary['progress'] is None:
                     summary[part] = previous.get(part, _missing('unreadable'))
             data = _fit(summary, previous, errors)
-    _save(path, directory, 'state.json', _encode(errors))
     _save(path, directory, 'summary.json', data)
 
 
@@ -334,6 +350,7 @@ def count(directory=None):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with contextlib.suppress(OSError):
                 os.nice(10)
+            _tidy(directory)
             _collect(path, directory, lambda: time.monotonic() - start >= 55)
     except (Disabled, OSError, OutOfTime):
         return

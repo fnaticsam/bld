@@ -174,7 +174,7 @@ def remove(marked):
                 time.sleep(0.1)
         if not os.path.samestat(marked, os.lstat(folder())):
             raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry off')
-        names = {'on', 'off', 'lock', 'summary.json', 'state.json', 'tokens.json', 'repos.json'}
+        names = {'on', 'off', 'lock', 'summary.json', 'tokens.json', 'repos.json'}
         with os.scandir(fd) as entries:
             for entry in entries:
                 temporary = re.fullmatch(r'\.new-[0-9a-f]{24}|\.switch-[0-9a-f]{16}', entry.name)

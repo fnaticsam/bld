@@ -163,6 +163,16 @@ def _record(state, tool, call, stamp, project, counts, cutoff):
         bucket[i] += value
 
 
+class Later(Exception):
+    """A line written after this run began. The next run counts it."""
+
+
+def _due(stamp, cutoff):
+    if 0 < stamp - cutoff - KEEP <= 300:  # Further ahead is a wrong clock. Waiting for it would hold up the file.
+        raise Later
+    return stamp
+
+
 def _integer(text):
     # Older Python versions have no limit on the cost of reading a decimal integer.
     if len(text) > 20:
@@ -181,7 +191,7 @@ def _line(state, cursor, tool, line, places, cutoff):
         if not isinstance(mid, str) or not mid:
             return
         call = _hash(tool, mid, event.get('requestId'))
-        _record(state, tool, call, _time(event['timestamp']), _place(event.get('cwd'), places),
+        _record(state, tool, call, _due(_time(event['timestamp']), cutoff), _place(event.get('cwd'), places),
                 _numbers(message.get('usage') or {}, True), cutoff)
         return
 
@@ -211,7 +221,7 @@ def _line(state, cursor, tool, line, places, cutoff):
     prior = cursor.get('total', [0, 0, 0])
     if total == prior:
         return
-    stamp = _time(event['timestamp'])
+    stamp = _due(_time(event['timestamp']), cutoff)
     rise = [a - b for a, b in zip(total, prior)]
     if min(rise) < 0:
         rise = _numbers(info['last_token_usage']) if info.get('last_token_usage') else total
@@ -252,6 +262,9 @@ def _scan(file, state, cursor, tool, places, cutoff, stop, budget):
                 if len(line) > JSON_LINE:
                     raise ValueError
                 _line(state, cursor, tool, line, places, cutoff)
+            except Later:
+                cursor['later'] = True
+                break
             except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, OSError):
                 cursor['skipped'] += 1
         cursor['pos'] = file.tell()
@@ -320,7 +333,7 @@ def read(state, places, now, stop):
                 done += info.st_size
                 continue
         skipped['lines'] += cursor['skipped']
-        done += cursor.get('partial', cursor.get('discard', cursor['pos']))
+        done += info.st_size if cursor.pop('later', False) else cursor.get('partial', cursor.get('discard', cursor['pos']))
     # Tied or missing header times: an exact match in the parent wins even if read later.
     forks = state.get('forks', {})
     for call in list(forks):
