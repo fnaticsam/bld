@@ -19,6 +19,8 @@ bld reads the history of the project folders in your settings with Git, includin
 
 The telemetry folder belongs to bld, so keep nothing of your own in it. Switching Telemetry off deletes `summary.json`, `tokens.json`, `repos.json` and bld’s own marker and temporary files there. It leaves every other file. If you edited the job file, bld stops counting but leaves that file for you to delete. Each Git call ends after 2 seconds, but its memory has no ceiling of its own.
 
+Usage stamped more than 5 minutes ahead of this computer’s clock may be missing. It can also delay later usage of the same chat.
+
 An agent can fake the numbers. Lines of code say nothing about quality. Run `bld telemetry off` to remove the counts and leave the chats alone.
 
 ## Devices and computers

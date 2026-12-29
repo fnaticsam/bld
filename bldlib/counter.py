@@ -21,6 +21,7 @@ SCRATCH = re.compile(r'\.new-[0-9a-f]{24}')
 PARTS = ['usage', 'code', 'changes', 'machines']
 SUMMARY_LIMIT = 256 * 1024
 STATE_LIMIT = 32 * 1024 * 1024
+ANSWERS_LIMIT = 1 << 20
 PLAIN = os.O_NOFOLLOW | os.O_NONBLOCK
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | PLAIN
 
@@ -164,10 +165,20 @@ def _active(path, directory):
     raise Disabled
 
 
+@contextlib.contextmanager
 def _agreed():
-    # Switching off can fail to leave its marker and to stop this run. The saved answer still counts.
-    if _json(os.path.join(store.home(), 'settings.json'), SUMMARY_LIMIT).get('telemetry') is not True:
-        raise Disabled
+    """Hold the saved yes for one write. A command that takes it back holds bld's folder too, so it comes before or after."""
+    home = os.open(store.home(), DIRECTORY)
+    try:
+        try:
+            fcntl.flock(home, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Disabled from None  # The next run counts what this one leaves out.
+        if _json('settings.json', ANSWERS_LIMIT, home).get('telemetry') is not True:
+            raise Disabled
+        yield
+    finally:
+        os.close(home)
 
 
 def _tidy(directory):
@@ -183,21 +194,20 @@ def _encode(value):
 
 
 def _save(path, directory, name, data):
-    _active(path, directory)
-    _agreed()
     scratch = '.new-' + secrets.token_hex(12)
-    fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | PLAIN, 0o600, dir_fd=directory)
-    try:
-        with os.fdopen(fd, 'wb') as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
+    with _agreed():
         _active(path, directory)
-        _agreed()
-        os.replace(scratch, name, src_dir_fd=directory, dst_dir_fd=directory)
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(scratch, dir_fd=directory)
+        fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | PLAIN, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, 'wb') as file:
+                file.write(data)
+                file.flush()
+                os.fsync(file.fileno())
+            _active(path, directory)
+            os.replace(scratch, name, src_dir_fd=directory, dst_dir_fd=directory)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(scratch, dir_fd=directory)
 
 
 def _missing(reason):

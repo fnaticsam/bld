@@ -202,6 +202,16 @@ def _holder(folder, until=None):
     return 'Another bld command', 'end it with Ctrl-C in its terminal'
 
 
+def _only_counting(folder):
+    """Whether nobody but Telemetry holds the folder: it shares the lock for one short write, a command never does."""
+    try:
+        fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    fcntl.flock(folder, fcntl.LOCK_UN)
+    return True
+
+
 _alone = False  # Whether this process holds bld's folder.
 
 
@@ -221,7 +231,7 @@ def alone(wait_for_start=False):
     folder = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         until = time.monotonic() + 10 if wait_for_start else None
-        retry_unknown = wait_for_start
+        retry_unknown, counted = wait_for_start, time.monotonic() + 5
         while True:
             try:
                 fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -230,6 +240,9 @@ def alone(wait_for_start=False):
             except FileNotFoundError:
                 break
             except BlockingIOError:
+                if time.monotonic() < counted and _only_counting(folder):
+                    time.sleep(0.05)
+                    continue
                 if not wait_for_start or time.monotonic() >= until:
                     break
                 who, _ = _holder(os.fstat(folder), until)

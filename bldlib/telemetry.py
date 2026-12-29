@@ -10,6 +10,7 @@ import stat
 import time
 
 from bldlib import changes, services, store
+from bldlib.counter import ANSWERS_LIMIT
 
 EXPLAIN = ('Counts tokens, code and changes. To do that, it reads your agents’ chats on this computer. '
            'Only numbers and project names are kept, and nothing is sent away')
@@ -226,8 +227,8 @@ def forget(log):
 def _read(path):
     """Never wait on a pipe or read through a link in place of settings."""
     with open(path, 'rb', opener=lambda name, flags: store.no_wait(name, flags | os.O_NOFOLLOW)) as file:
-        data = file.read((1 << 20) + 1)
-    if len(data) > 1 << 20:
+        data = file.read(ANSWERS_LIMIT + 1)
+    if len(data) > ANSWERS_LIMIT:
         raise store.Refused('settings', 'Settings exceed 1 MB. Make them smaller and run: bld setup')
     return data.decode()
 
