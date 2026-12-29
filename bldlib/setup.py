@@ -25,7 +25,7 @@ from bldlib import changes, check, lanes, messages, phone, procs, questions, ser
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = '3b8cdb74c65b2a078aad84e5334b397a45e37aba'
+WINDOW_COMMIT = '19fc31acfc525a8abecf99ed288281f2aa77dda5'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
 FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's'
@@ -589,6 +589,7 @@ class Finder:
                 before = None
             else:
                 pairs[one], before = [one], None if ':' in one else one
+        pairs = {id_: [one for one in some if one in still] or some for id_, some in pairs.items()}  # An address that was taken off does not come back with the rest of its device.
         self.first = {**self.named, **{address: id_ for id_, some in pairs.items() for address in some}}
         return pairs
 

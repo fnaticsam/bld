@@ -21,6 +21,13 @@ class DeviceList(unittest.TestCase):
             finder.devices()
             status['Peer']['phone']['TailscaleIPs'][1] = 'invalid\nforged row'
             self.assertEqual(([one['id'] for one in finder.devices()], finder.both(finder.saved())['devices']), (old['devices'], old['devices']))
+        for left in old['devices']:  # The other address was taken off meanwhile.
+            status['Peer']['phone']['TailscaleIPs'] = old['devices'][:]
+            with mock.patch.object(check, 'tailscale', return_value=status), mock.patch.object(setup, '_let_in_now', return_value=[left]):
+                finder.devices()
+                status['Peer']['phone']['TailscaleIPs'] = ['invalid']
+                finder.devices()
+                self.assertEqual(finder.both(finder.saved())['devices'], [left])
 
     def test_phone_add_lists_phones_first_and_reads_the_number_shown(self):
         systems = ('macOS', 'iOS', 'android', 'windows', 'linux', 'unknown\nOS', None)
