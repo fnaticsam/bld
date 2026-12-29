@@ -1,9 +1,9 @@
-import contextlib, io, os, tempfile, unittest
+import contextlib, datetime, io, json, os, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 import bldlib
-from bldlib import changes, check, lanes, services, setup, store, telemetry
+from bldlib import changes, check, counter, lanes, services, setup, store, telemetry
 
 class Telemetry(unittest.TestCase):
     def setUp(self):
@@ -61,3 +61,24 @@ class Telemetry(unittest.TestCase):
             (self.folder / name).touch()
         telemetry.command_telemetry(['off'])
         self.assertEqual(os.listdir(self.folder), ['.new-mine'])
+
+
+class ComputerName(unittest.TestCase):
+    def test_is_never_kept(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch('socket.gethostname', return_value='ada-laptop.example'), \
+                mock.patch.dict(os.environ, {'HOME': root, 'BLD_HOME': root + '/bld'}):
+            folder = Path(root).resolve() / 'bld/telemetry'
+            folder.mkdir(mode=0o700, parents=True)
+            folder.with_name('settings.json').write_text('{"telemetry": true}')
+            chats = Path(root, '.claude/projects/garden')
+            chats.mkdir(parents=True)
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            (chats / 'one.jsonl').write_text(json.dumps({'type': 'assistant', 'timestamp': now, 'cwd': root, 'message': {
+                'id': 'm1', 'model': 'claude', 'usage': {'input_tokens': 5, 'output_tokens': 7}}, 'requestId': 'r1'}) + '\n')
+            (folder / 'on').touch(mode=0o600)
+            counter.count()
+            kept = {file.name: file.read_text() for file in folder.iterdir()}
+        summary = json.loads(kept['summary.json'])
+        self.assertEqual(summary['machines']['data'][0]['id'], 'this-computer')
+        self.assertEqual(summary['usage']['data']['claude']['data']['hosts'][0]['id'], 'this-computer')
+        self.assertNotIn('ada-laptop', str(kept))

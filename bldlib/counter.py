@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -19,6 +18,7 @@ from bldlib import repos, store
 
 SCRATCH = re.compile(r'\.new-[0-9a-f]{24}')
 PARTS = ['usage', 'code', 'changes', 'machines']
+COMPUTER = 'this-computer'  # Its own name is never kept.
 SUMMARY_LIMIT = 256 * 1024
 STATE_LIMIT = 32 * 1024 * 1024
 ANSWERS_LIMIT = 1 << 20
@@ -85,14 +85,6 @@ def _iso(now):
     return now.astimezone(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 
 
-def _host():
-    with contextlib.suppress(OSError):
-        name = socket.gethostname().split('.', 1)[0]
-        if repos.ID.fullmatch(name):
-            return name
-    return 'this-computer'
-
-
 def _pct(used, total):
     return round(100 * used / total) if 0 <= used <= total and total else None
 
@@ -122,7 +114,7 @@ def machine(now):
     with contextlib.suppress(OSError):
         disk_info = os.statvfs(os.path.expanduser('~'))
         disk = _pct(disk_info.f_blocks - disk_info.f_bfree, disk_info.f_blocks)
-    return {'id': _host(), 'state': 'ok', 'availability': 'healthy', 'observedAt': _iso(now),
+    return {'id': COMPUTER, 'state': 'ok', 'availability': 'healthy', 'observedAt': _iso(now),
             'cpuPct': None, 'memoryUsedPct': memory, 'diskUsedPct': disk, 'cpu24h': None}
 
 
@@ -323,7 +315,7 @@ def _collect(path, directory, stop):
          {'code': lambda state: repos.code(state, places, now, zone),
           'changes': lambda state: repos.changes(state, places, now, zone)})
     scan('tokens.json', lambda state: tokens.read(state, projects, now, stop_reading),
-         {'usage': lambda state: tokens.usage(state, projects, now, zone, _host())})
+         {'usage': lambda state: tokens.usage(state, projects, now, zone, COMPUTER)})
 
     if min(progress) < 100 and (not previous or previous.get('progress') is not None):
         summary['progress'] = {'done': sum(progress) // len(progress)}
