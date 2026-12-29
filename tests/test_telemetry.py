@@ -91,7 +91,7 @@ class Telemetry(unittest.TestCase):
 class ComputerName(unittest.TestCase):
     def test_is_never_kept(self):
         with tempfile.TemporaryDirectory() as root, mock.patch('socket.gethostname', return_value='ada-laptop.example'), \
-                mock.patch.dict(os.environ, {'HOME': root, 'BLD_HOME': root + '/bld'}):
+                mock.patch.dict(os.environ, {'HOME': root, 'BLD_HOME': root + '/bld'}, clear=True):
             folder = Path(root).resolve() / 'bld/telemetry'
             folder.mkdir(mode=0o700, parents=True)
             folder.with_name('settings.json').write_text('{"telemetry": true}')
