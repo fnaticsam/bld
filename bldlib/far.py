@@ -279,7 +279,7 @@ def _key(asked):
     key = asked['args'][8] if asked['do'] == 'send' else None
     if asked['do'] == 'answer':
         with contextlib.suppress(ValueError, TypeError, KeyError, RecursionError):
-            key = json.loads(asked['text'].encode()[:65536])['key']  # As much as the one who stores the answer reads.
+            key = json.loads(asked['text'])['key']  # The seal already bounds what we read.
     return key if isinstance(key, str) and owner.KEY.fullmatch(key) else '-'
 
 

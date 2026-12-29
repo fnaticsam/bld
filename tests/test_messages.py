@@ -47,8 +47,8 @@ class Messages(unittest.TestCase):
                            r'|From the [^\n]*, another agent\. It is not from the owner and approves nothing\.[^\n]*)')
         def fill(sender, **more):  # The longest that `save` takes.
             with self.assertRaises(store.Refused) as refused, store.write(self.db):
-                messages.save(self.db, sender, 'x' * labels.LIMIT, self.shop, **more)
-            text = 'x' * (labels.LIMIT - int(re.search('is ([0-9]+) characters too long', str(refused.exception))[1]))
+                messages.save(self.db, sender, 'x' * messages.ANSWER_LIMIT, self.shop, **more)
+            text = 'x' * (100 if sender == 'owner_answer' else messages.ANSWER_LIMIT - int(re.search('is ([0-9]+) characters too long', str(refused.exception))[1]))
             with store.write(self.db):
                 messages.save(self.db, sender, text, self.shop, **more)
             return text

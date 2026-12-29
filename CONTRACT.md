@@ -49,7 +49,7 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 - `rows(db, before=None, limit=200) -> list[dict]` for `messages --json`; `health(db) -> list[dict]` with `{'part', 'state': 'working|off|broken', 'text', 'fix'}`.
 - hook steps `on_start`, `on_prompt`, `on_tool`, `wait`. The trial showed: a hook with `asyncRewake` that exits with 2 wakes an idle session from a plugin, the wake runs the prompt hook, and that hook brings the text. So the waiter's notice is fixed and holds no message text.
 
-`labels`: `finished(row, lane_name, asked=None) -> str`: header and label by `sender`, every line quoted, hidden characters shown as marks. `LIMIT = 9900` UTF-16 units for one delivery.
+`labels`: `finished(row, lane_name, asked=None) -> str`: header and label by `sender`, every line quoted, hidden characters shown as marks. `LIMIT = 9900` UTF-16 units for hook output and ordinary messages. A longer owner answer stays queued for `bld read`, with a notice in the hook.
 
 `questions`: `cards(db) -> list`, `answer(db, item_id, revision, key, choices, words, actor) -> dict`, `open_items(db, session) -> list`. An answer is stored once and goes to the session that asked as an `owner_answer` message.
 

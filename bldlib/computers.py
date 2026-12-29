@@ -643,7 +643,12 @@ def _answer(name, given):
     if before:
         return {'v': 2, 'error': 'unavailable', 'text': f'Not confirmed: {name} did not take it this time, but an earlier try can still arrive.'}
     code = _known(said.get('code'))
-    return {**reply, 'decision': 'refused', 'code': code, 'settlement': heard.perhaps(heard.SETTLED)(said.get('settlement')), 'text': _refused(name, code)}
+    text = _refused(name, code)
+    comments = asked.get('comments')
+    if code == 'answer_too_long' or (code == 'invalid_selection' and isinstance(comments, list)
+                                    and any(isinstance(one, str) and len(one) > 2000 for one in comments)):
+        text = f'{name} refused this answer. Its bld may have a shorter comment limit. Update bld there, or shorten the comments and try again.'
+    return {**reply, 'decision': 'refused', 'code': code, 'settlement': heard.perhaps(heard.SETTLED)(said.get('settlement')), 'text': text}
 
 
 def _picture(name, given):
@@ -681,8 +686,11 @@ def question(arguments, own):
         return reply
     name = given = None
     if verb in ('answer', 'picture') and not rest:
-        given = sys.stdin.buffer.read(65536)
+        from bldlib.questions import ANSWER_REQUEST
+        given = sys.stdin.buffer.read(ANSWER_REQUEST + 1 if verb == 'answer' else 65536)
         sys.stdin = io.TextIOWrapper(io.BytesIO(given), encoding='utf-8')
+        if verb == 'answer' and len(given) > ANSWER_REQUEST:
+            return own()
         with contextlib.suppress(ValueError, RecursionError):
             asked = json.loads(given)
             if isinstance(asked, dict) and all(isinstance(asked.get(key), str) for key in (('qid', 'key', 'actor') if verb == 'answer' else ('qid', 'hash'))):

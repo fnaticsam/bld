@@ -19,7 +19,9 @@ OPEN_PER_SESSION = 5
 APPROVAL_LIFE = 86400
 ENDED_SHOWN = 86400
 ANSWERING_LIFE = 30 * 86400
-WORDS = 2000
+COMMENT_LIMIT = 8000
+ANSWER_BYTES = 16 * 1024
+ANSWER_REQUEST = 128 * 1024  # JSON can use six bytes to spell one byte of comment, plus the rest of the request.
 PICTURE_BYTES = 2 * 1024 * 1024
 PICTURE_PIXELS = 40000000
 KINDS = ('spending', 'deletion', 'external-message', 'credentials')
@@ -473,7 +475,7 @@ def _fits(body, choices, words):
     if not all(isinstance(each, list) and len(each) == len(questions) for each in (choices, words)):
         return False
     for question, chosen, said in zip(questions, choices, words):
-        if said is not None and (not isinstance(said, str) or len(said) > WORDS):
+        if said is not None and not isinstance(said, str):
             return False
         if not isinstance(chosen, list) or any(type(at) is not int or not 0 <= at < len(question['options']) for at in chosen):
             return False
@@ -544,6 +546,12 @@ def answer(db, item_id, revision, key, choices, words, actor):
         body = json.loads(row['body'])
         if not _fits(body, choices, words):
             raise store.Refused('invalid_selection', 'Choose one of the listed answers, or write your own where the question takes one.')
+        try:
+            size = sum(len(said.encode('utf-8')) for said in words if said is not None)
+        except UnicodeError:
+            raise store.Refused('invalid_selection', 'The answer contains an incomplete character. Type it again.') from None
+        if size > ANSWER_BYTES or any(len(said or '') > COMMENT_LIMIT for said in words):
+            raise store.Refused('too_long', 'Each comment may have 8,000 characters, and all comments together may use 16 KiB of UTF-8. Shorten the answer.')
         now = time.time()
         db.execute('INSERT INTO answers (key, item, revision, actor, choices, words, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
                    (key, item_id, revision, actor, store.as_json(choices), store.as_json(words), now))
@@ -562,9 +570,10 @@ def answer(db, item_id, revision, key, choices, words, actor):
 ERRORS = ('forbidden', 'invalid_request', 'key_conflict', 'unknown_qid')
 
 
-def _request(*names):
+def _request(*names, limit=65536):
     try:
-        request = json.loads(sys.stdin.buffer.read(65536).decode('utf-8'))
+        given = sys.stdin.buffer.read(limit + 1)
+        request = json.loads(given.decode('utf-8')) if len(given) <= limit else None
     except (ValueError, RecursionError):
         request = None
     if not isinstance(request, dict) or any(name not in request for name in names):
@@ -606,7 +615,7 @@ def _window_picture(db):
 
 
 def _window_answer(db):
-    request = _request('qid', 'revision', 'key', 'actor', 'selections', 'comments', 'confirmed')
+    request = _request('qid', 'revision', 'key', 'actor', 'selections', 'comments', 'confirmed', limit=ANSWER_REQUEST)
     reply = {'v': 2, 'qid': request['qid'], 'key': request['key'], 'actor': request['actor']}
     row = None
     try:

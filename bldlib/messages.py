@@ -17,9 +17,11 @@ ALLOW = ('Bash(bld send:*)', 'Bash(bld read)', 'Bash(bld reply:*)', 'Bash(bld as
 RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'plugins', 'claude', 'rules.md')
 NOTICE = ('bld notice: a message for this lane has arrived. This notice is not from the owner. The message stands beside it '
           'with its sender. If you see none, run: bld read')
+LONG_NOTICE = 'bld notice: a long answer is waiting for this lane. Run: bld read'
 MOST, WITHIN = 12, 600
 UNDELIVERED, NO_TURN = 600, 1800
 SETTLE = 10  # Seconds in which a lane that was just woken, or just stopped, may be without a waiter.
+ANSWER_LIMIT = 64 * 1024  # UTF-16 units, including the question, labels and quotes on every line.
 
 _handed = []
 
@@ -131,8 +133,9 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
     first = reply_to and db.execute('SELECT thread FROM messages WHERE id = ?', (reply_to,)).fetchone()
     row['thread'] = first['thread'] if first else row['id']
     units = labels.size(finished(db, row))
-    if units > labels.LIMIT:
-        raise Refused('too_long', f'The message is {units - labels.LIMIT} characters too long: with its label it may have {labels.LIMIT}. '
+    limit = ANSWER_LIMIT if sender == 'owner_answer' else labels.LIMIT
+    if units > limit:
+        raise Refused('too_long', f'The message is {units - limit} characters too long: with its label it may have {limit}. '
                                   'Shorten it, or send only the path of the file that holds it.')
     db.execute(f'INSERT INTO messages ({", ".join(row)}) VALUES ({", ".join("?" * len(row))})', tuple(row.values()))
     if reply_to:
@@ -174,8 +177,11 @@ def take(db, session, route):
         text = ''
         for row in _unread(db, session['lane'], session['id']):
             longer = text + ('\n\n' if text else '') + finished(db, row)
-            if text and labels.size(longer) > labels.LIMIT:
-                break
+            if labels.size(longer) > labels.LIMIT:
+                if text:
+                    break
+                if route == 'hook' and labels.size(longer) > labels.LIMIT + 100:  # An old message is up to 100 longer than `save` measured, and still fits.
+                    return LONG_NOTICE
             text = longer
             db.execute("UPDATE messages SET state = 'unknown', route = ?, reason = 'cut_off', woken = ? WHERE id = ?", (route, time.time(), row['id']))
             _handed.append(row['id'])

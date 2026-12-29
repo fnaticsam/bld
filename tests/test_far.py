@@ -173,9 +173,11 @@ class Far(unittest.TestCase):
         revision = terminal._revision(ask, ONE, body)
         self.db.execute("INSERT INTO items VALUES (?, ?, 'ask', NULL, 'l', ?, ?, 'open', ?, ?, 0, NULL, NULL)", (ask, revision, ONE, body, os.getpid(), procs.born(os.getpid())))
         text = store.as_json({'qid': 'h:ask:' + ask, 'revision': revision, 'key': ONE, 'actor': SEND[1][2], 'selections': [[0]], 'comments': [None], 'confirmed': True})
-        padded = text + ' ' * (65536 - len(text)) + 'no JSON any more'
+        padded = text + ' ' * 65536
         with mock.patch.object(far, '_key', return_value='-'):  # Whatever hides the key: then nothing is stored.
             self.assertEqual(far._serve(seal.make(KEY, 'answer', ['answer'], text, time.time()))['error'], 'invalid_request')
+        self.assertEqual(far._serve(seal.make(KEY, 'answer', ['answer'], padded + 'no JSON any more', time.time()))['error'], 'invalid_request')
+        self.assertIsNone(self.db.execute('SELECT 1 FROM answers UNION SELECT 1 FROM messages').fetchone())
         self.assertEqual(far._serve(seal.make(KEY, 'answer', ['answer'], padded, time.time()))['decision'], 'accepted')
         self.assertTrue(far.forget())
         self.assertIsNone(self.db.execute('SELECT 1 FROM answers UNION SELECT 1 FROM messages').fetchone())

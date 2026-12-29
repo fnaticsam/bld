@@ -1,11 +1,11 @@
-import os
+import io, json, os, sys
 import tempfile
 import time
 import unittest
 from unittest import mock
 
 import tests  # The guard, before all of bld.
-from bldlib import lanes, phone, questions, setup, store
+from bldlib import computers, far, heard, lanes, messages, phone, questions, seal, setup, store
 
 KEYS = ['11111111-1111-4111-8111-11111111111%d' % at for at in range(2)]
 BODY = ('{"context":"","approval":null,"questions":[{"question":"Now?","multiSelect":false,"options":['
@@ -13,6 +13,29 @@ BODY = ('{"context":"","approval":null,"questions":[{"question":"Now?","multiSel
 
 
 class Answers(unittest.TestCase):
+    def test_long_answer_survives_the_window_and_lane_delivery(self):
+        words = ['~' * 8000, '~' * 8000, '😀' * 96]
+        item = 'A' * 26
+        given = store.as_json(dict(qid='fixture:ask:' + item, revision='R', actor='owner', selections=[[0], [], []],
+                                   comments=words, confirmed=True, key=KEYS[0])).replace('~', r'\u007e')
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home), \
+                mock.patch('bldlib.caller.who', return_value='window'), mock.patch('bldlib.computers._joined', return_value=[]), \
+                mock.patch('bldlib.lanes._host_now', return_value='fixture'), mock.patch('bldlib.procs.alive', return_value=True), \
+                mock.patch('bldlib.messages.stuck', return_value=None), mock.patch.object(messages, '_handed', []), store.notebook() as db:
+            lanes._save_lane(db, 'L', 'claude', 'lane', home, True)
+            db.execute("INSERT INTO sessions (id, lane, pid, started, state, since, seen) VALUES ('S', 'L', 7, 'start', 'idle', 1, 1)")
+            body = {**json.loads(BODY), 'questions': json.loads(BODY)['questions'] * 3}
+            db.execute("INSERT INTO items (id, revision, kind, lane, session, body, state, created) VALUES (?, 'R', 'ask', 'L', 'S', ?, 'open', 1)", (item, store.as_json(body)))
+            db.execute('INSERT INTO switch VALUES (1, ?)', (time.time() + 60,))
+            with mock.patch.object(sys, 'stdin', io.TextIOWrapper(io.BytesIO(given.encode()))):
+                self.assertEqual(computers.question(['answer'], lambda: questions._window_answer(db))['decision'], 'accepted')
+            self.assertEqual(far._key(seal.opened(b'key', seal.make(b'key', 'answer', ['answer'], given, time.time()))), KEYS[0])
+            self.assertEqual([one['other'] for one in heard.answered('fixture', {'answered': questions.answered(db)})[0]['answers']], words)
+            session = {'id': 'S', 'lane': 'L', 'pid': 7, 'started': 'start'}
+            self.assertIn('bld read', messages.take(db, session, 'hook'))
+            text = messages.take(db, session, 'read') + '\n'
+            self.assertTrue(all(word + '\n' in text for word in words))
+
     def test_what_bld_cannot_tell_about_who_asks_is_a_no(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=os.path.join(home, 'bld')), store.notebook() as db:
             for chain, words, right in (([7, 1], ['-zsh'], True), ([7], ['-zsh'], False), ([7, 1], None, False), ([7, 1], ['claude'], False), ([7, 1], ['', ''], False)):
