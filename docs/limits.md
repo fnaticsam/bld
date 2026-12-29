@@ -21,6 +21,8 @@ The telemetry folder belongs to bld, so keep nothing of your own in it. Switchin
 
 Usage stamped more than 5 minutes ahead of this computer’s clock may be missing. It can also delay later usage of the same chat.
 
+Do not move or replace bld’s folder while a bld command runs. A count under way could then still save numbers after you switched Telemetry off.
+
 An agent can fake the numbers. Lines of code say nothing about quality. Run `bld telemetry off` to remove the counts and leave the chats alone.
 
 ## Devices and computers
