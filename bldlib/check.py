@@ -33,9 +33,11 @@ def ultimate_there(chosen):
     try:
         lanes._ultimate_program()
         return found('Ultimate', 'working', 'It is installed.')
-    except store.Refused:
-        return found('Ultimate', 'missing' if chosen else 'note', 'You chose it for lanes, and it is not installed.' if chosen else
-                     'It is not installed. You do not need it: it is a second agent for lanes, beside Claude Code.', services.npm_install('ultimate'))
+    except store.Refused as refused:
+        why = ('The one here is version 2, for Pi Roam. bld works with version 1, the app.' if refused.code == 'pi_roam' else
+               'You chose it for lanes, and it is not installed.' if chosen else 'It is not installed.')
+        return found('Ultimate', 'missing' if chosen else 'note', why + ('' if chosen else ' You do not need it: it is a second agent for lanes, beside Claude Code.'),
+                     services.npm_install('ultimate@1'))
 
 
 def git_name(folders):

@@ -821,11 +821,24 @@ def _environment():
             and (name == 'CLAUDE_CONFIG_DIR' or not name.startswith(its))}
 
 
+def _for_pi_roam(program):
+    """Version 2 of Ultimate has the same command, but it is another program: it installs plugins for Pi Roam. Its script says so at its top."""
+    try:
+        with open(program, 'rb') as file:
+            return b'Ultimate on Pi Roam' in file.read(2000)
+    except OSError:
+        return False
+
+
 def _ultimate_program():
-    program = _program('ultimate') or os.path.expanduser('~/.ultimate/clone/bin/ultimate.ts')
+    from bldlib import services
+    folders = [os.environ.get('PATH', ''), *map(os.path.expanduser, PLACES)]
+    found = [one for one in (shutil.which('ultimate', path=folder) for folder in os.pathsep.join(folders).split(os.pathsep) if folder) if one]
+    program = next((one for one in found if not _for_pi_roam(one)), os.path.expanduser('~/.ultimate/clone/bin/ultimate.ts'))
     if not os.access(program, os.X_OK):
-        from bldlib import services
-        raise store.Refused('no_agent', 'Ultimate is not installed. Run: ' + services.npm_install('ultimate'))
+        if found:
+            raise store.Refused('pi_roam', 'The Ultimate here is version 2, for Pi Roam. bld works with version 1, the app. Run: ' + services.npm_install('ultimate@1'))
+        raise store.Refused('no_agent', 'Ultimate is not installed. Run: ' + services.npm_install('ultimate@1'))
     return [program, '--no-open']
 
 

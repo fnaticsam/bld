@@ -7,7 +7,7 @@ Use a Linux computer or Mac that stays on. Close your terminal and they keep wor
 **Which agents:**
 
 - **Claude Code** works today.
-- **Pi Durable** works today through [Ultimate](https://github.com/HazAT/ultimate), an open source coding agent built on it. You don't need it to use bld with Claude Code.
+- **Pi Durable** works today through [Ultimate](https://github.com/HazAT/ultimate/tree/durable), an open source coding agent built on it. You don't need it to use bld with Claude Code.
 - **Codex** is planned for January.
 
 **Early version.** Nobody outside the project has audited its security. Read what setup shows you before you say yes.
@@ -59,6 +59,6 @@ Setup offers three optional skills and keeps yours if the names match.
 
 ## Thanks
 
-Thanks to Daniel Griesser for [Ultimate](https://github.com/HazAT/ultimate), which powers the window, and to Earendil for [Pi Durable](https://earendil.com/posts/pi-durable/), which powers Ultimate. bld is a separate project. Neither made or endorsed it.
+Thanks to Daniel Griesser for [Ultimate](https://github.com/HazAT/ultimate/tree/durable), which powers the window, and to Earendil for [Pi Durable](https://earendil.com/posts/pi-durable/), which powers Ultimate. bld is a separate project. Neither made or endorsed it.
 
 [MIT license](LICENSE)

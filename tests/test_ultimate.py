@@ -35,6 +35,17 @@ class WhoCalls(unittest.TestCase):
         self.running(os.getpid(), os.getpid())
         self.assertEqual(ultimate.places(), [])
 
+    def test_version_2_for_pi_roam_is_not_taken_for_the_app(self):
+        from bldlib import check, lanes
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home, PATH=home + '/two' + os.pathsep + home + '/one'), mock.patch.object(lanes, 'PLACES', ()):
+            for place, text in (('two', '#!/bin/sh\n# Turns this machine into Ultimate on Pi Roam, updates it\n'), ('one', '#!/usr/bin/env node\n')):
+                os.mkdir(f'{home}/{place}')
+                with open(f'{home}/{place}/ultimate', 'w', opener=lambda path, flags: os.open(path, flags, 0o755)) as file:
+                    file.write(text)
+                if place == 'two':
+                    self.assertIn('version 2, for Pi Roam', check.ultimate_there(True)['text'])
+            self.assertEqual(lanes._ultimate_program()[0], home + '/one/ultimate')
+
     def test_only_ultimates_own_child_in_the_same_session_speaks_for_the_project(self):
         self.running(os.getppid(), ultimate.procs.parent(os.getppid()))
         self.assertEqual(ultimate._caller()['port'], 4801)

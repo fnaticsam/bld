@@ -16,7 +16,7 @@ Each line says `working`, `off`, `old`, `missing` or `broken`, or `note` for som
 
 **Homebrew,** which most lines for a Mac need, has a line of its own when it is missing. Its installer ends with "Next steps": run the lines it prints there, then open a new terminal. Later, `brew install` can ask whether to go on: answer `y`.
 
-Ultimate is a second agent, and you can do without it. To use it, install it with `npm install -g ultimate`, with `sudo` in front if the line for it in check has that.
+Ultimate is a second agent, and you can do without it. To use it, install it with `npm install -g ultimate@1`, with `sudo` in front if the line for it in check has that. The `@1` matters: version 2 is another program, for Pi Roam, and bld does not work with it.
 
 **Log in to Tailscale before setup:** `sudo tailscale up` on Linux, in the Tailscale app on a Mac.
 
