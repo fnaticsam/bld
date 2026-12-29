@@ -17,7 +17,7 @@ A run looks at up to 50,000 directory entries and reads the newest 10,000 chat f
 
 bld reads the history of the project folders in your settings with Git, including links and shared Git folders outside them. It keeps only counts, times and commit ids. If you moved a chat folder yourself with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, its path stands in the job file and in setup's own record until you switch Telemetry off or run undo.
 
-The telemetry folder belongs to bld, so keep nothing of your own in it. Switching Telemetry off deletes `summary.json`, `tokens.json`, `repos.json` and bld’s own marker and temporary files there. It leaves every other file. If you edited the job file, bld stops counting but leaves that file for you to delete. Each Git call ends after 2 seconds, but its memory has no ceiling of its own.
+The telemetry folder belongs to bld, so keep nothing of your own in it. Switching Telemetry off deletes `summary.json`, `tokens.json`, `repos.json` and bld’s own marker and temporary files there. It leaves every other file. bld recognises its telemetry folder only by its number on the drive. If you replace that folder with your own, the new one can get the same number. Switching Telemetry off or running undo can then delete files in it that have the same names as bld's: those three, `on`, `off`, `lock` and bld's temporary names. If you edited the job file, bld stops counting but leaves that file for you to delete. Each Git call ends after 2 seconds, but its memory has no ceiling of its own.
 
 Usage stamped more than 5 minutes ahead of this computer’s clock may be missing. It can also delay later usage of the same chat.
 
