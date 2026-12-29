@@ -349,7 +349,7 @@ const SCREENS = {
       art: html`${face(skills ? '' : 'sleep')}${skills && html`<em class="ask up">?</em>`}${face('sleep')}${face(skills ? '' : 'sleep')}${skills && html`<i class="pinm"></i>`}`,
       work: html`<ul class="rows">${has('claude') && tick('flag', 'allow', 'Let lanes write to each other and ask you', small(allow ? 'Claude Code may send, read, reply, ask, withdraw and verify through bld' : 'Then each message waits for your yes in the terminal'))}
         ${tick('flag', 'skills', 'Add three starter skills', '', { more: html`<ul class="skills ${!skills && 'off'}"><li><b>Grill Me</b> asks the few questions that decide a build.</li><li><b>Quiet UI</b> makes screens calmer and keeps their colour.</li><li><b>Feedback</b> pins comments on a clickable prototype.</li></ul>` })}
-        ${tick('flag', 'telemetry', 'Show Telemetry', small('Counts tokens, code and changes. To do that, it reads your agents’ chats on this computer. Only numbers and project names are kept, and nothing is sent away'))}</ul>`,
+        ${tick('flag', 'telemetry', 'Show Telemetry', small('Counts tokens, code and changes. To do that, it reads your agents’ chats on this computer. It keeps numbers, project names and one-way hashes, no chat text, and nothing is sent away'))}</ul>`,
       main: S.ret ? next() : { label: 'Continue', act: 'plan' }, back: back('phone') }
   },
 

@@ -13,7 +13,7 @@ from bldlib import changes, services, store
 from bldlib.counter import ANSWERS_LIMIT
 
 EXPLAIN = ('Counts tokens, code and changes. To do that, it reads your agents’ chats on this computer. '
-           'Only numbers and project names are kept, and nothing is sent away')
+           'bld keeps numbers, project names and one-way hashes, no chat text, and nothing is sent away')
 PRIVACY = ('Telemetry reads your agents’ chats and projects on this computer. '
            'It keeps numbers, project names and one-way hashes, and sends nothing away.')
 SYSTEM = 'cockpit-system'
@@ -55,6 +55,8 @@ def window(text, on, log):
             if text != _text(settings):  # Keep the owner's formatting only for an otherwise unchanged file.
                 note['before'] = text
         source = {'summary': os.path.join(os.path.relpath(base, home), 'telemetry/summary.json')}
+        if not re.fullmatch(r'[\w.-][\w. /-]{0,200}', source['summary'], re.ASCII):  # The window reads no other path.
+            raise store.Refused('outside', 'Telemetry cannot be shown from this bld folder. Below your home folder its path may hold only plain letters, digits, spaces and . _ - and at most 178 characters. Leave Telemetry off here.')
         settings.setdefault('cockpit', {})['telemetry'] = source
         if SYSTEM not in enabled:
             names = [*enabled, SYSTEM]

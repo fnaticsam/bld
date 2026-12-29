@@ -71,6 +71,10 @@ class Telemetry(unittest.TestCase):
         telemetry.command_telemetry(['off'])
         self.assertTrue((self.folder / 'summary.json').exists())
 
+    def test_a_folder_the_window_cannot_read_is_refused(self):
+        with mock.patch.dict(os.environ, {'BLD_HOME': str(self.root / 'Gärten')}), self.assertRaisesRegex(store.Refused, 'plain letters'):
+            telemetry.window('{}', True, {})
+
     def test_no_link(self):
         telemetry.command_telemetry(['on'])
         self.folder.rename(self.home / 'away')

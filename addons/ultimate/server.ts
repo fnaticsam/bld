@@ -158,7 +158,7 @@ export default function bld(host: ExtensionHost) {
       defineTool({
         name: 'lane_message',
         description:
-          'Send a text to another lane: a coding agent on this computer outside this Ultimate, such as a Claude Code or Codex session or another project. It arrives as a message from this lane, never as the user. A message from a lane names its sender and its id; to answer it, send to that sender with its id as reply_to. An answer comes later as a message of its own, so do not wait for it.',
+          'Send a text to another lane: a coding agent on this computer outside this Ultimate, such as a Claude Code or Codex session or another project. It arrives as a message from this lane, never as the user. A message from a lane names its sender and its id; to answer it, send to that sender with its id as reply_to. An answer comes later as a message of its own, so do not wait for it. Never put a password, key or other secret into it; say where it is kept.',
         parameters: obj({
           to: str({ minLength: 1, description: 'The name of the lane' }),
           text: str({ minLength: 1, description: 'What to say' }),
