@@ -80,6 +80,20 @@ class Lanes(unittest.TestCase):
             with self.assertRaises(PermissionError):  # Of the process itself it must be known. `ending` makes "cannot tell" of it.
                 lanes._in_window(1)
 
+    def test_undo_of_an_empty_terminal_server(self):
+        """A Mac's job keeps the server without a lane, and tmux then has no pane to list."""
+        def tmux(*asked):
+            return mock.Mock(returncode=int(asked[0] in broken), stdout='')
+        stop = mock.Mock()
+        with mock.patch.multiple(lanes, own_server=lambda: True, _listens=lambda: True, _held=dict, _ask_tmux=tmux, _until_closed=mock.Mock()):
+            broken = ['list-panes']
+            lanes.close_all(stop, {})
+            stop.assert_called_once()
+            broken = ['list-panes', 'list-sessions']
+            with self.assertRaises(store.Refused):
+                lanes.close_all(stop, {})
+            stop.assert_called_once()
+
     def test_what_bld_cannot_find_out_is_never_an_empty_list(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'BLD_HOME': home + '/bld'}), mock.patch.multiple(lanes, _program=lambda name: home + '/claude', _account=lambda: home):
             with store.notebook():

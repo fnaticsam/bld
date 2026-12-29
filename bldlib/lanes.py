@@ -730,7 +730,7 @@ def close_all(stop, named):
         if new:
             raise store.Refused('lanes_run', f'Started while undo was at work, so not ended: {new}. To end that too, run again: bld undo')
         return [key.split()[1] for key in found]
-    if own:
+    if own and _sessions():  # Without a lane tmux has no pane to list and calls that an error.
         panes = [int(pid) for pid in _tells('list-panes', '-a', '-F', '#{pane_pid}').split()]
         held = {**{(pid, procs.born(pid)): 'a lane' for pid in panes}, **held}
     stop(look)
