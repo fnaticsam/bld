@@ -41,7 +41,7 @@ Choose your projects in the browser. Keep the terminal open. Setup shows every c
 ## Who can answer
 
 - **Access.** Only devices you let in can open the window over your own Tailscale network. No public address. No account with us.
-- **Claude Code.** Your phone can read immediately. It can answer only after you say yes in a terminal. Approve during setup or run `bld answers on`. Permission lasts 30 days.
+- **Claude Code.** Your phone can read immediately. It can answer only after you say yes in a terminal. Approve during setup or run `bld answers on`. For a joined computer, run `bld join` there. Permission lasts 30 days.
 - **Pi Durable agents** have no such switch. A device you let in can answer them, write to them and pause them immediately.
 
 Read the [security limits](docs/limits.md), including what other programs on your computer can do.
