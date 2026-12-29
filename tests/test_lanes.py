@@ -48,7 +48,7 @@ class Lanes(unittest.TestCase):
                 lanes._start('garden', 'codex', home)
             lanes._runs.assert_not_called()
             holder.return_value = ('bld start (process 42)', 'end it')
-            with mock.patch.object(changes.fcntl, 'flock', side_effect=[BlockingIOError, None]), mock.patch.object(lanes.time, 'sleep'):
+            with mock.patch.object(changes.fcntl, 'flock', side_effect=[BlockingIOError, BlockingIOError, None]), mock.patch.object(lanes.time, 'sleep'):
                 lanes._start('garden', 'codex', home)
             self.assertFalse(changes._alone)
             fake['_run'].assert_called_once()
