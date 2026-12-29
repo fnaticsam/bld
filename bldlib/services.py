@@ -438,8 +438,6 @@ def end(paths, left, look=lambda: None):
     `left` gets a line when the Mac's private address may still be there, also when this ends with a refusal.
     `look` comes directly before the end of the lanes, and refuses when one of them has no yes."""
     names = {os.path.basename(path) for path in paths}
-    if any(map(telemetry_job, names)):
-        stop_telemetry(disable=True)
     if UNIT in names:
         found, state = _systemd('cat', UNIT).returncode == 0, _systemd('is-active', UNIT).stdout.strip()
         if not found and state not in ('active', 'activating', 'inactive', 'failed', 'unknown'):

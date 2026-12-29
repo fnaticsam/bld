@@ -131,6 +131,7 @@ def _own_names(log):
         others = here - made
         if 'user' in others and _own_user():
             made, others = made | {'user'}, others - {'user'}
+    others.discard('telemetry')  # The switch checks its own folder and never removes a stranger's.
     if 'errors.log' in others and _own_errors():  # Also written before there is a journal: when the look for lanes in a first setup fails.
         made, others = made | {'errors.log'}, others - {'errors.log'}
     if others:
@@ -1190,9 +1191,6 @@ def _plan(answers, log):
     add(SHARED, 'link', os.path.join(os.path.expanduser('~'), '.local/bin/bld'), _in_home('program/bld'))
     for path, text in (services.lanes_file(folders) if only_joined else services.files(_node(), _in_home('window', answers['commit']), _in_home('project'), folders)).items():
         add(SHARED, 'file', path, text)
-    if not only_joined and answers.get('telemetry') is True:
-        for path, text in services.telemetry_files(folders).items():
-            add(telemetry.GROUP, 'file', path, text)
     for step in steps:
         try:
             step()
@@ -1208,6 +1206,8 @@ def _plan(answers, log):
         if own:  # The new copy would take its place.
             problems.append(f'{change["path"]} is written anew, but it holds something of yours: {_line(", ".join(own))}. Move that out of the folder, then set bld up again.')
     dropped = [path for path, entry in log['paths'].items() if path not in {one['path'] for one in plan} and not (entry['kind'] == 'json' and changes.led_away(path, entry))]
+    if answers.get('telemetry') is True:
+        dropped = [path for path in dropped if not services.telemetry_job(path)]
     problems += [text for text in (changes.by_hand(path, log['paths'][path]) for path in dropped) if text]
     if any('/.local/bin/bld: ' in one for one in problems):
         problems.append(GONE.format(shlex.quote(_source() + '/bld')))
@@ -1239,7 +1239,12 @@ def prepare(answers, log, old):
     # The window watches extension settings. A change to Telemetry alone need not end a lane.
     restart = new_settings
     on = answers.get('telemetry') is True
-    text, note = telemetry.window(window_text, on, log)
+    try:
+        text, note = telemetry.window(window_text, on, log)
+        if on:
+            plan.extend(one for one in telemetry.plan_jobs(answers, log) if one['now'] != one['after'])
+    except (OSError, store.Refused):
+        text, note = window_text, False
     if text != window_text:
         window = window_path, text, window_what + (', and shows Telemetry' if on else ', and removes Telemetry')
         new_settings = True
@@ -1271,7 +1276,7 @@ def prepare(answers, log, old):
     unseen = _unseen(answers, old)
     choices = _choices(answers, len(rows)) + [one.replace('answer no', 'go back') for one in unseen]  # Here, so that the page's way says it too.
     return Prepared(answers=answers, source=source, plan=plan, dropped=dropped, log=log, window=window, links=links, home=home, program=program, inside=inside, anew=[],
-                    telemetry=note, new_window=new_window, restart=new_window or restart or new_home, linger=linger, same=same, others=_others(), unseen=unseen, rows=rows, choices=choices,
+                    telemetry=note, plain_window=window_text, new_window=new_window, restart=new_window or restart or new_home, linger=linger, same=same, others=_others(), unseen=unseen, rows=rows, choices=choices,
                     summary=['bld will make these changes. It keeps a copy of each file outside its own folder, and bld undo puts them back.', '',
                              *(line for path, what, _ in _paths(plan, dropped, inside, log) for line in (f'  {_line(path)}', f'      {store.shown(what)}')), '', *choices],
                     notes=[f'{_line(path)} is there already and is yours, so bld leaves it as it is.' for path in _skill_links(answers, log)[1]],
@@ -1867,11 +1872,23 @@ def _carry_out(way, prepared, old, listed=None):
         raise store.Refused('changed_now', "The window's list of devices was changed while setup ran, or it cannot be read any more, so setup stopped before it wrote there. "
                             f"No file outside bld's own folder was changed. Run {_command()} setup again.")
     on = answers.get('telemetry') is True
+    problem, window = None, prepared.window[1]
     if on:
-        telemetry.begin(log, prepared.telemetry)
+        try:
+            if prepared.telemetry:
+                telemetry.begin(log, prepared.telemetry)
+            else:
+                problem = telemetry.RETRY
+        except (OSError, store.Refused):
+            problem = telemetry.RETRY
+        if problem:
+            window = prepared.plain_window
+            answers = {**answers, 'telemetry': False}
     elif log.get('telemetry') or any(map(services.telemetry_job, dropped)):
-        telemetry.stop(log)
-    _install_project(*prepared.window[:2])
+        problem = telemetry.stop(log)
+        if prepared.telemetry is False:
+            problem = telemetry.RETRY_OFF
+    _install_project(prepared.window[0], window)
     way.finder.chosen = None  # The rest has words of its own.
     _install_home(prepared)
     _write_answers(answers)
@@ -1879,19 +1896,27 @@ def _carry_out(way, prepared, old, listed=None):
         _ask_projects()  # Before the add-on goes, so that a project that is no lane any more drops its tool.
     _keep_lost(log)  # Not before the devices are written: taking one off waits for nothing.
     for path in dropped:
-        for text in filter(None, changes.put_back(path, log)):
-            print(text)
+        if not (problem and services.telemetry_job(path)):
+            for text in filter(None, changes.put_back(path, log)):
+                print(text)
     results = {group: _make_group(group, plan, log) for group in
                [SHARED] + [CLAUDE] * ('claude' in answers['agents']) + [ULTIMATE] * ('ultimate' in answers['agents'])}
     if on:
-        results[telemetry.GROUP] = _make_group(telemetry.GROUP, plan, log)
+        try:
+            if problem or _make_group(telemetry.GROUP, plan, log):
+                problem = telemetry.RETRY
+        except (OSError, store.Refused):
+            problem = telemetry.RETRY
+        results[telemetry.GROUP] = problem
+    elif problem:
+        results[telemetry.GROUP] = telemetry.RETRY_OFF
     elif log.get('telemetry'):
         services.forget()
         telemetry.forget(log)
     if first.linger:
         log['linger'] = services.linger(True)
         changes.remember(log)
-    way.job('agents', 'bad' if any(results.values()) else 'ok')
+    way.job('agents', 'bad' if any(value for group, value in results.items() if group != telemetry.GROUP) else 'ok')
     way.job('start', 'now')
     if results[SHARED] is None:
         try:
@@ -1904,9 +1929,9 @@ def _carry_out(way, prepared, old, listed=None):
             results[SHARED] = str(error)
     if on and not results[telemetry.GROUP]:
         try:
-            telemetry.start()
+            telemetry.start(log)
         except (OSError, store.Refused):
-            results[telemetry.GROUP] = 'Telemetry did not start. Run: bld telemetry on'
+            results[telemetry.GROUP] = telemetry.RETRY
     way.job('start', 'bad' if results[SHARED] else 'ok')
     if answers['ultimate'] != old.get('ultimate', []):
         _ask_projects()
@@ -2280,14 +2305,23 @@ def _start_or_stop(arguments, settings):
         services.wait(settings['port'])
         services.insist(settings['port'])
         if settings.get('telemetry') is True:
-            services.start_telemetry()
+            try:
+                telemetry.start(changes.journal())
+            except (OSError, store.Refused):
+                print(telemetry.RETRY)
         _print(services.state(settings['port'])[:1] + (check.pairing(settings['port'])[:1] if services.MAC else []))
         return
     services.insist(settings['port'])  # One that opens to anybody must not come back at the next login.
     _end_lanes(way, 'bld service stop')
-    address = services.stop()
     if settings.get('telemetry') is True:
-        services.stop_telemetry()
+        try:
+            log = changes.journal()
+        except (OSError, store.Refused):
+            log = {}  # No proof of ownership. Disable counting in the answers instead.
+        problem = telemetry.stop(log, temporary=True)
+        if problem:
+            print(problem + ' Run: bld telemetry off')
+    address = services.stop()
     print('The window is stopped until you start it, or until this computer starts again.' + ('' if _given_up else ' Your lanes run on.') + (f'\n{address}' if address else ''))
 
 
@@ -2650,7 +2684,8 @@ def _undo(held, alone=False):
     with contextlib.suppress(OSError):  # A full disk keeps nobody from an undo.
         changes.remember(log)
 
-    marked = telemetry.mark(log) if log.get('telemetry') else None
+    counting = log.get('telemetry') or any(map(services.telemetry_job, log['paths']))
+    telemetry_problem = telemetry.stop(log) if counting else None
 
     def stop(*look):
         services.end(log['paths'], address, *look)
@@ -2658,12 +2693,17 @@ def _undo(held, alone=False):
     try:
         lanes.close_all(stop, ends) if 'lanes' in made else stop()
         _same_place(place)
-        if log.get('telemetry'):
-            telemetry.undo(log, marked)
     except store.Refused as refused:
         raise store.Refused(refused.code, '\n'.join([str(refused), *address]))
     outside = _lanes_outside()
     failed, notes, out_there = [], [], []
+    if telemetry_problem:
+        failed.append(telemetry_problem + ' bld kept the Telemetry settings to try again.')
+    if log.get('telemetry'):
+        try:
+            telemetry.undo(log, telemetry_problem)
+        except (OSError, store.Refused, ValueError):
+            failed.append('bld could not put back the window settings for Telemetry. Check the settings and run bld undo again.')
     if others:  # After every refusal, and while the keys are still there.
         from bldlib import computers
         told = computers.say_bye()
@@ -2714,6 +2754,8 @@ def _undo(held, alone=False):
     if notebook and noted and _is_window_data(data):
         attempt(data, lambda: _clear_window_data(data))
     for path in sorted(log['paths'], key=lambda one: changes.led_away(one, log['paths'][one])):  # Last, what is left alone: its line says what is still there.
+        if telemetry_problem and services.telemetry_job(path):
+            continue
         attempt(path, lambda: notes.extend(filter(None, [(aside[path] + keep(path)).strip()])) if path in aside else put_back(path))
     logins = log.get('logins')
     if logins == _agent_logins() and os.path.isfile(logins) and not os.path.islink(logins):

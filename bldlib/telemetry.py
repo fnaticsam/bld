@@ -1,10 +1,11 @@
 """The choice to count here, the window's source and the counter's own job."""
 import contextlib
+import errno
 import fcntl
 import json
 import os
 import secrets
-import shutil
+import re
 import stat
 import time
 
@@ -16,6 +17,8 @@ PRIVACY = ('Telemetry reads your agents’ chats and projects on this computer. 
            'It keeps numbers, project names and one-way hashes, and sends nothing away.')
 SYSTEM = 'cockpit-system'
 GROUP = 'Telemetry'
+RETRY = 'Telemetry did not start. Run: bld telemetry on'
+RETRY_OFF = 'Telemetry could not finish switching off. Run: bld telemetry off'
 
 
 def folder():
@@ -95,6 +98,10 @@ def _off(fd):
 
 
 def _mark(fd, name, other):
+    for marker in (name, other):
+        with contextlib.suppress(FileNotFoundError):
+            if not stat.S_ISREG(os.stat(marker, dir_fd=fd, follow_symlinks=False).st_mode):
+                raise store.Refused('changed_now', f'Check the markers in {folder()} before trying again.')
     temporary = '.switch-' + secrets.token_hex(8)
     os.close(os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd))
     os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
@@ -103,61 +110,112 @@ def _mark(fd, name, other):
     store.to_disk(fd)
 
 
+def _identity(fd):
+    info = os.fstat(fd)
+    return [info.st_dev, info.st_ino]
+
+
+def _ours(log, fd):
+    return log.get('telemetry', {}).get('folder') == _identity(fd)
+
+
 def begin(log, note):
     """Note ownership before the settings or job can be left half written."""
-    if os.path.lexists(folder()):
-        if not log.get('telemetry'):
+    try:
+        os.mkdir(folder(), mode=0o700)
+        made = True
+    except FileExistsError:
+        made = False
+    store.private(folder(), 'folder')
+    with _directory() as fd:
+        if not made and not _ours(log, fd):
             raise store.Refused('in_use', 'The telemetry folder is already in use. Move it aside before switching Telemetry on.')
-        store.private(folder(), 'folder')
-    log['telemetry'] = note
+        log['telemetry'] = {**note, 'folder': _identity(fd)}
     log['made'] = sorted({*log.get('made', []), 'telemetry'})  # Older setups did not reserve this name.
     changes.remember(log)
-    os.makedirs(folder(), mode=0o700, exist_ok=True)
-    store.private(folder(), 'folder')
 
 
-def start():
+def start(log):
     with _directory() as fd:
+        if not _ours(log, fd):
+            raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry on')
         _mark(fd, 'on', 'off')
     services.start_telemetry()
 
 
 def mark(log):
     """Keep a late start from counting, even if power goes off before the job is removed."""
-    if os.path.lexists(folder()):
-        if not stat.S_ISDIR(os.lstat(folder()).st_mode):
-            raise store.Refused('unsafe_folder', 'The telemetry folder is a link or not a folder. Move it aside and run: bld telemetry off')
-        if not log.get('telemetry'):
-            raise store.Refused('in_use', 'bld did not make this telemetry folder. Move it aside and run: bld telemetry off')
+    try:
+        info = os.lstat(folder())
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(info.st_mode):
         with _directory() as fd:
-            _mark(fd, 'off', 'on')
-            return os.fstat(fd)
+            if _ours(log, fd):
+                _mark(fd, 'off', 'on')
+                return os.fstat(fd)
+    print(f'bld cannot tell that it made {folder()}, so it left it alone.')
 
 
 def remove(marked):
-    if marked:
-        with _directory() as fd:
-            if not os.path.samestat(marked, os.fstat(fd)) or not _off(fd):
-                raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry off')
-            until = time.monotonic() + 5  # launchd can return before the last count has ended.
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= until:
-                        raise store.Refused('counting', 'Telemetry is finishing its last count. Wait a minute and run: bld telemetry off')
-                    time.sleep(0.1)
-            if not os.path.samestat(marked, os.lstat(folder())):
-                raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry off')
-            shutil.rmtree(folder())
+    if not marked:
+        return
+    with _directory() as fd:
+        if not os.path.samestat(marked, os.fstat(fd)) or not _off(fd):
+            raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry off')
+        until = time.monotonic() + 5  # launchd can return before the last count has ended.
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise store.Refused('counting', 'Telemetry is finishing its last count. Wait a minute and run: bld telemetry off')
+                time.sleep(0.1)
+        if not os.path.samestat(marked, os.lstat(folder())):
+            raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry off')
+        names = {'on', 'off', 'lock', 'summary.json', 'state.json', 'tokens.json', 'repos.json'}
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                temporary = re.fullmatch(r'\.new-[0-9a-f]{24}|\.switch-[0-9a-f]{16}', entry.name)
+                if (entry.name in names or temporary) and entry.is_file(follow_symlinks=False):
+                    os.unlink(entry.name, dir_fd=fd)
+        if not os.path.samestat(marked, os.lstat(folder())):
+            raise store.Refused('changed_now', 'The telemetry folder changed. Check it before running: bld telemetry off')
+        try:
+            os.rmdir(folder())
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY:
+                raise
+            print(f'bld left your other files in {folder()}.')
 
 
-def stop(log):
-    marked = mark(log)
-    if any(map(services.telemetry_job, log['paths'])):
-        services.stop_telemetry(disable=True)
-    remove(marked)
+def stop(log, temporary=False):
+    """Disable counting first. Leave the job files and journal for a retry on failure."""
+    from bldlib import setup
+    marked, problem = None, None
+    try:
+        marked = mark(log)
+    except (OSError, store.Refused):
+        problem = f'bld could not mark {folder()} as off.'
+    if not marked:
+        try:
+            answers = setup._answers()
+            if answers.get('telemetry'):
+                setup._write_answers({**answers, 'telemetry': False})
+        except (OSError, store.Refused):
+            problem = 'bld could not switch off counting in settings.json.'
+    try:
+        if temporary or any(map(services.telemetry_job, log['paths'])):
+            services.stop_telemetry(disable=not temporary)
+    except (OSError, store.Refused):
+        return 'The Telemetry job did not stop.'
+    if not temporary:
+        try:
+            remove(marked)
+        except (OSError, store.Refused):
+            return f'bld could not remove the counts in {folder()}.'
+    return problem
 
 
 def forget(log):
@@ -192,11 +250,13 @@ def _count():
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if _off(fd) or not os.path.samestat(os.fstat(fd), os.lstat(folder())):
                 return
+            if not _ours(json.loads(_read(os.path.join(store.home(), 'setup.json'))), fd):
+                return
             answers = json.loads(_read(os.path.join(store.home(), 'settings.json')))
             if answers.get('telemetry') is not True or answers.get('only_joined'):
                 return
             from bldlib import counter
-            counter.count()
+            counter.count(fd)
     except Exception:  # Even an exception's words could come from a chat.
         return 1
 
@@ -239,27 +299,33 @@ def _write_window(log, on):
         changes.write(path, text)
 
 
-def undo(log, marked):
-    remove(marked)
+def undo(log, problem):
     _write_window(log, False)
-    forget(log)
+    if not problem:
+        forget(log)
+
+
+def plan_jobs(answers, log):
+    files = services.telemetry_files([one['folder'] for one in answers['projects']])
+    return [changes.finish(dict(group=GROUP, kind='file', path=path, value=text), log) for path, text in files.items()]
 
 
 def _switch(answers, log, on):
     from bldlib import setup
     if on:
-        files = services.telemetry_files([one['folder'] for one in answers['projects']])
-        plan = [changes.finish(dict(group=GROUP, kind='file', path=path, value=text), log) for path, text in files.items()]
+        plan = plan_jobs(answers, log)
         _write_window(log, True)
         for change in plan:
             if change['now'] != change['after']:
                 changes.make(change, log)
         setup._write_answers({**answers, 'telemetry': True})
-        start()
+        start(log)
     else:
-        stop(log)
-        _write_window(log, False)
+        problem = stop(log)
         setup._write_answers({**answers, 'telemetry': False})
+        _write_window(log, False)
+        if problem:
+            raise store.Refused('telemetry', problem + ' Run again: bld telemetry off')
         jobs = list(filter(services.telemetry_job, log['paths']))
         for path in jobs:
             problem, note = changes.put_back(path, log)

@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-import tests
 from bldlib import tokens
 
 MARK = 'PRIVATE_MARKER_WORDS'
@@ -16,8 +15,7 @@ def line(kind, minutes=0, **fields):
 
 def claude(n, mid=MARK, entrypoint=MARK, cwd=PLACES[1][1]):
     usage = dict(input_tokens=2, cache_creation_input_tokens=3, cache_read_input_tokens=5, output_tokens=n)
-    return line('assistant', cwd=cwd, requestId=MARK, entrypoint=entrypoint,
-                message=dict(id=mid, content=MARK, usage=usage))
+    return line('assistant', cwd=cwd, requestId=MARK, entrypoint=entrypoint, message=dict(id=mid, content=MARK, usage=usage))
 
 def codex(minute, n, last=None):
     total = dict(input_tokens=n, cached_input_tokens=n // 2, output_tokens=n)
@@ -29,9 +27,8 @@ class Tokens(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(prefix=MARK)
         self.addCleanup(folder.cleanup)
         home = Path(folder.name)
-        env = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(home), CODEX_HOME=str(home))
-        env.start()
-        self.addCleanup(env.stop)
+        mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(home), CODEX_HOME=str(home)).start()
+        self.addCleanup(mock.patch.stopall)
         self.a = home / 'projects' / MARK / 'agents' / (MARK + '.jsonl')
         self.b = home / 'sessions/2026/01/02' / (MARK + '.jsonl')
         self.state = {}
@@ -57,12 +54,13 @@ class Tokens(unittest.TestCase):
         self.assertEqual(self.count(), [[23, 'small', 10, 2, 5, 0]])
         self.assertEqual(self.result['codex'], dict(state='missing', reason='absent'))
         self.assertEqual(self.data['day']['rows'], [[6, 'small', 10, 2, 5, 0]])
-        self.assertEqual(self.data['hosts'][0]['coveredFrom'], self.data['day']['startsAt'])
         with self.a.open('a') as f:
             f.write(claude(3))
         self.assertEqual(self.count(), [[23, 'small', 10, 3, 5, 0]])
         self.a.with_name('copy.jsonl').write_text(claude(3, cwd=PLACES[0][1]))
         self.assertEqual(self.count(), [[23, 'small', 10, 3, 5, 0]])
+        with self.a.open('a') as f:
+            f.write(claude(1))
         self.assertEqual(self.count([]), [[23, 'other', 10, 3, 5, 0]])
 
     def test_codex(self):
@@ -85,7 +83,6 @@ class Tokens(unittest.TestCase):
         os.mkfifo(self.a.with_name('pipe.jsonl'))
         self.a.write_text(MARK + '"usage"\n' + line('assistant', message=MARK, usage=MARK) + claude(4)[:-2])
         self.assertEqual(self.count(), [])
-        self.assertEqual(len(self.state['files']), 1)
         self.assertEqual(self.data['skipped'], dict(files=2, lines=2))
         with self.a.open('a') as f:
             f.write('}\n')

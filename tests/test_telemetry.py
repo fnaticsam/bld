@@ -5,7 +5,6 @@ from unittest import mock
 import bldlib
 from bldlib import changes, check, lanes, services, setup, store, telemetry
 
-
 class Telemetry(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
@@ -20,16 +19,13 @@ class Telemetry(unittest.TestCase):
         stack.enter_context(mock.patch.multiple(check, tailscale=lambda *_: {}, run=self.run))
         stack.enter_context(mock.patch.multiple(lanes, inside=lambda: False, ending=lambda *_: {}))
         stack.enter_context(mock.patch.multiple(setup.phone, _typed_by_a_person=lambda: True))
-        self.yes = stack.enter_context(mock.patch.object(setup, '_yes', return_value=True))
+        stack.enter_context(mock.patch.object(setup, '_yes', return_value=True))
         self.counter = stack.enter_context(mock.patch.object(bldlib, 'counter', create=True))
         self.home.mkdir(mode=0o700)
         self.window = self.home / 'project/.ultimate/settings.json'
         self.window.parent.mkdir(parents=True)
         self.window.write_text('{"cockpit": {"places":[]}, "extensions":{"enable":["tailscale"]}}')
         self.folder = self.home / 'telemetry'
-        self.chat = self.root / 'chats'
-        self.chat.mkdir()
-        (self.chat / 'one').write_text('made up')
         changes.remember({**changes.journal(), 'made': ['settings.json', 'setup.json', 'project']})
         setup._write_answers(dict(projects=[], devices=[], agents=[], allow=False, skills=True, port=4770))
 
@@ -47,7 +43,15 @@ class Telemetry(unittest.TestCase):
     def test_no_link(self):
         telemetry.command_telemetry(['on'])
         self.folder.rename(self.home / 'away')
-        self.folder.symlink_to(self.chat)
-        with self.assertRaisesRegex(store.Refused, 'link'):
-            telemetry.command_telemetry(['off'])
-        self.assertEqual(list(self.chat.iterdir()), [self.chat / 'one'])
+        self.folder.symlink_to(self.home / 'away')
+        before = os.listdir(self.folder)
+        telemetry.command_telemetry(['off'])
+        self.assertFalse(setup._answers()['telemetry'] or changes.journal()['paths'])
+        self.assertEqual((self.folder.is_symlink(), os.listdir(self.folder)), (True, before))
+
+    def test_leave_other_files(self):
+        telemetry.command_telemetry(['on'])
+        for name in ('tokens.json', '.new-mine'):
+            (self.folder / name).touch()
+        telemetry.command_telemetry(['off'])
+        self.assertEqual(os.listdir(self.folder), ['.new-mine'])

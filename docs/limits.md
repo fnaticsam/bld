@@ -11,7 +11,11 @@
 
 Telemetry is off unless you choose it. It reads local agent chats and project folders to count tokens, lines of code and finished changes. It does not count work on other computers, in the cloud or on the web. A computer that only joined another one has no Telemetry.
 
-It keeps token numbers per hour, and a one-way hash of each call, for 8 days. It keeps lines and changes, and the ids of the commits they come from, for 35 days. It also keeps project names, times and positions in files so it can continue counting. It saves no chat text and no commit titles. Nothing is sent away, also not to us. Every device you let into the window can see the counts and project names.
+At the start of each run, even after a long break, Telemetry removes old counts. It keeps whole hours of token counts and a one-way hash of each call for up to 8 days, and commits and their counts for up to 35 days. A previous summary can stand in for less than a day. It also keeps project names, times and positions in files so it can continue counting. It saves no chat text and no commit titles. Nothing is sent away, also not to us. Every device you let into the window can see the counts and project names.
+
+A run looks at up to 50,000 directory entries and reads the newest 10,000 chat files it finds. It reads up to 16 MiB at a time and parses usage lines up to 256 KiB. It keeps up to 200,000 calls and 20,000 commits. Skipped counts include unfinished folders, and missing projects make the code and change counts partial.
+
+bld reads the history of the project folders in your settings with Git, including links and shared Git folders outside them. It keeps only counts, times and commit ids. If you moved a chat folder yourself with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, its path stands in the job file and in setup's own record until you switch Telemetry off or run undo.
 
 An agent can fake the numbers. Lines of code say nothing about quality. Run `bld telemetry off` to remove the counts and leave the chats alone.
 

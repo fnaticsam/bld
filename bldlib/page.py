@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 
-from bldlib import check, computers, lanes, phone, questions, services, setup, store
+from bldlib import check, computers, lanes, phone, questions, services, setup, store, telemetry
 from bldlib.procs import MAC
 
 SECONDS, LIMIT, CONNECTIONS, KEY_LIFE, LOOKS = 10, 64 * 1024, 32, 600, 5
@@ -319,7 +319,7 @@ class PageWay:
         self.state = {
             'v': 1, 'rev': 0, 'ended': False, 'screen': 'tailscale', 'mac': MAC, 'computer': _clean(socket.gethostname().split('.')[0]), 'again': False,
             'error': None, 'answers': NEW, 'saved': None, 'unread': False, 'missing': [], 'tailscale': None, 'projects': None, 'agents': None, 'computers': None, 'devices': None, 'plan': None,
-            'terminal': None, 'jobs': [{'id': one, 'is': 'todo', 'note': None} for one in JOBS], 'trouble': None,
+            'terminal': None, 'jobs': [{'id': one, 'is': 'todo', 'note': None} for one in JOBS], 'trouble': None, 'telemetryNote': None,
             'phone': {'device': None, 'ios': False, 'address': None, 'code': 'none', 'needs_code': MAC},
             'lane': {'name': '', 'is': 'off', 'answer': None, 'open': None, 'say': None}, 'crew': None, 'left': None,
             'commands': {'start': None, 'check': 'bld check', 'undo': 'bld undo'}}
@@ -637,7 +637,9 @@ class PageWay:
             self._reply(_refuse('not_now'))
 
     def after(self, answers, log, results):
-        failed = [f'{group}: {problem}' for group, problem in results.items() if problem]
+        if results.get(telemetry.GROUP):
+            self._show(telemetryNote=telemetry.RETRY_OFF if results[telemetry.GROUP] == telemetry.RETRY_OFF else telemetry.RETRY)
+        failed = [f'{group}: {problem}' for group, problem in results.items() if problem and group != telemetry.GROUP]
         if failed:
             return self._show(ended=True, trouble={'text': ' '.join(failed), 'lines': [], 'command': f'{setup._command()} setup'})
         goes_on, unfinished = not results, log.get('unfinished')

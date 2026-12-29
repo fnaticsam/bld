@@ -187,10 +187,19 @@ def _missing(reason):
     return {'state': 'missing', 'reason': reason}
 
 
-def _last(previous, part):
+def _last(previous, part, now, zone):
     saved = previous.get(part)
     if isinstance(saved, dict) and saved.get('state') == 'ok' and {'observedAt', 'data'} <= saved.keys():
-        with contextlib.suppress(TypeError, ValueError, RecursionError):
+        with contextlib.suppress(TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+            observed = dt.datetime.fromisoformat(saved['observedAt'].replace('Z', '+00:00'))
+            if not dt.timedelta() <= now - observed < dt.timedelta(days=1):
+                return _missing('unreadable')
+            # Local days can be longer than 24 hours. Drop a section before its first day expires.
+            if part in ('code', 'changes', 'usage'):
+                days, keep = (7, 8) if part == 'usage' else (35, 35)
+                first = observed.astimezone(zone).date() - dt.timedelta(days=days - 1)
+                if dt.datetime.combine(first, dt.time(), zone).timestamp() <= now.timestamp() - keep * 86400:
+                    return _missing('unreadable')
             _encode(saved)
             return saved
     return _missing('unreadable')
@@ -202,7 +211,7 @@ def _fit(summary, previous, errors):
         if len(data) <= SUMMARY_LIMIT:
             return data
         errors[part] = 'size'
-        old = _last(previous, part)
+        old = previous.get(part, _missing('unreadable'))
         summary[part] = old if len(_encode(old)) < len(_encode(summary[part])) else _missing('unreadable')
     data = _encode(summary)
     if len(data) <= SUMMARY_LIMIT:
@@ -218,9 +227,28 @@ def _collect(path, directory, stop):
 
     now = dt.datetime.now(dt.timezone.utc)
     name, zone = _zone()
+    # Commit expiry before opening any source. Even an alarm can interrupt a scan.
+    previous = _json('summary.json', SUMMARY_LIMIT, directory)
+    if previous:
+        if previous.get('timeZone', name) != name:
+            previous['usage'] = previous['code'] = previous['changes'] = None
+        kept = {part: _last(previous, part, now, zone) for part in PARTS}
+        if any(previous.get(part) != kept[part] for part in PARTS):
+            previous.update(kept)
+            _save(path, directory, 'summary.json', _encode(previous))
+    states = {}
+    for filename, module in (('tokens.json', tokens), ('repos.json', repos)):
+        state = _json(filename, STATE_LIMIT, directory)
+        try:
+            changed = module.expire(state, now)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+            state, changed = {}, True
+        if changed:
+            _save(path, directory, filename, _encode(state))
+        states[filename] = state
+
     places = _places()
     projects = [(key if i < 40 else 'other', repo) for i, (key, repo) in enumerate(places)]
-    previous = _json('summary.json', SUMMARY_LIMIT, directory)
     summary = {'schemaVersion': 1, 'source': 'bld', 'timeZone': name, 'parts': PARTS, 'progress': None}
     errors, progress, pending = {}, [], {}
 
@@ -231,12 +259,12 @@ def _collect(path, directory, stop):
             summary[part] = section
         except Exception:
             errors[part] = 'unreadable'
-            summary[part] = _last(previous, part)
+            summary[part] = previous.get(part, _missing('unreadable'))
 
     def scan(filename, read, parts):
         try:
             _active(path, directory)
-            state, done = read(_json(filename, STATE_LIMIT, directory))
+            state, done = read(states.pop(filename))
             data = _encode(state)
             if len(data) > STATE_LIMIT:
                 raise ValueError
@@ -246,7 +274,7 @@ def _collect(path, directory, stop):
             _active(path, directory)
             for part in parts:
                 errors[part] = 'unreadable'
-                summary[part] = _last(previous, part)
+                summary[part] = previous.get(part, _missing('unreadable'))
             progress.append(100)
         else:
             pending[filename] = data
@@ -284,19 +312,20 @@ def _collect(path, directory, stop):
             for part in ('usage',) if filename == 'tokens.json' else ('code', 'changes'):
                 errors[part] = 'write'
                 if summary['progress'] is None:
-                    summary[part] = _last(previous, part)
+                    summary[part] = previous.get(part, _missing('unreadable'))
             data = _fit(summary, previous, errors)
     _save(path, directory, 'state.json', _encode(errors))
     _save(path, directory, 'summary.json', data)
 
 
-def count():
+def count(directory=None):
     start = time.monotonic()
     path = folder()
     try:
         with _time_limit(), contextlib.ExitStack() as stack:
-            directory = os.open(path, DIRECTORY)
-            stack.callback(os.close, directory)
+            if directory is None:
+                directory = os.open(path, DIRECTORY)
+                stack.callback(os.close, directory)
             _active(path, directory)
             lock = os.open('lock', os.O_RDWR | os.O_CREAT | PLAIN, 0o600, dir_fd=directory)
             stack.callback(os.close, lock)

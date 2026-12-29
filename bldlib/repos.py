@@ -9,6 +9,7 @@ import subprocess
 ID = re.compile(r'[a-z0-9][a-z0-9-]{0,80}')
 HASH = re.compile(rb'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 LIMIT = 20000
+KEEP = 35 * 86400
 
 
 class Unreadable(Exception):
@@ -103,7 +104,21 @@ def _cached(row, stamp):
             and all(type(n) is int and n >= 0 for n in row))
 
 
+def expire(state, now):
+    cutoff = now.timestamp() - KEEP
+    changed = False
+    for repo in state.get('repos', {}).values():
+        commits = repo.get('commits', {})
+        for key in list(commits):
+            if commits[key][0] <= cutoff:
+                del commits[key]
+                changed = True
+    return changed
+
+
 def read(state, places, now, zone, stop):
+    expire(state, now)
+    left, cutoff = LIMIT, now.timestamp() - KEEP
     start = dt.datetime.combine(_days(now, zone)[0], dt.time(), zone)
     old = state.get('repos')
     old = old if isinstance(old, dict) else {}
@@ -113,10 +128,11 @@ def read(state, places, now, zone, stop):
         previous = old.get(place)
         if stop():
             new['missing'].append(place)
-            if isinstance(previous, dict):
-                new['repos'][place] = previous
             continue
         visited += 1
+        if not left:
+            new['missing'].append(place)
+            continue
         try:
             gitdir = _git(folder, stop, 'rev-parse', '--git-common-dir', absent='repo')
             if gitdir is None:
@@ -133,28 +149,35 @@ def read(state, places, now, zone, stop):
             tip, branch = _branch(folder, stop)
             commits = {}
             history = _git(folder, stop, 'rev-list', '--first-parent', '--timestamp',
-                           f'--since-as-filter=@{int(start.timestamp())}', f'--max-count={LIMIT + 1}', tip) if tip else b''
+                           f'--since-as-filter=@{int(start.timestamp())}', f'--max-count={left + 1}', tip) if tip else b''
             new['repos'][place] = {'repo': identity, 'branch': branch, 'commits': commits}
             checked.add(place)
             lines = history.splitlines()
-            for line in lines[:LIMIT]:
+            limit = left
+            for line in lines[:limit]:
                 stamp, commit = line.split()
                 if not HASH.fullmatch(commit):
                     raise Unreadable
                 stamp = int(stamp)
+                if not cutoff < stamp <= now.timestamp():
+                    continue
                 key = commit.decode('ascii')
                 saved = cache.get(key)
                 if _cached(saved, stamp):
                     commits[key] = saved
                 else:
                     commits[key] = [stamp, *_totals(folder, stop, commit)]
-            if len(lines) > LIMIT:
+                left -= 1
+            if len(lines) > limit:
                 raise Unreadable
         except (Unreadable, OSError, ValueError, IndexError, OverflowError):
             new['missing'].append(place)
-            if place not in checked and isinstance(previous, dict):
-                new['repos'][place] = previous
-    # Keep verified prefixes visible. Untouched caches only help the next run.
+    # Only use spare room for untouched caches. They help the next run.
+    for place in new['missing']:
+        previous = old.get(place)
+        if place not in checked and isinstance(previous, dict) and len(previous.get('commits', {})) <= left:
+            new['repos'][place] = previous
+            left -= len(previous.get('commits', {}))
     new['checked'] = sorted(checked)
     done = 100 if not places else (99 if stop() and visited == len(places) else visited * 100 // len(places))
     return new, done

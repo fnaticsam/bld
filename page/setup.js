@@ -521,7 +521,7 @@ function draw() {
     ${wait && html`<span class="wait"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>${wait}</span>`}
     ${m && (m.href ? html`<a class="pill ${S.opened && 'less'}" href="${m.href}" target="_blank" rel="noopener noreferrer" data-k="main">${S.opened ? 'Open it again' : m.label}</a>` : html`<button type="button" class="pill" data-k="main" data-do="${m.act}" data-v="${m.v}" ${m.off && html`disabled`}>${m.label}</button>`)}`)
   $('.foot').classList.toggle('bare', !$('.foot').childElementCount)
-  paint($('.right>.alert'), S.stuck && 'Setup has not answered this click for ten seconds. Your terminal may say why. Or try again.' || S.said || !v.told && S.s?.error?.text || v.alert)
+  paint($('.right>.alert'), S.stuck && 'Setup has not answered this click for ten seconds. Your terminal may say why. Or try again.' || S.said || !v.told && S.s?.error?.text || v.alert || S.s?.telemetryNote)
   paint($('.status'), v.status || wait)
   if (!entering) return
   work.scrollTop = 0; scrollTo(0, 0)

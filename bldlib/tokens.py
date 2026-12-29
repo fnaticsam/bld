@@ -1,5 +1,6 @@
 """Read local token counts. Only hashes, place ids, times and counters survive a run."""
 import hashlib
+import heapq
 import json
 import os
 import stat
@@ -7,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 KEEP = 8 * 86400
 LINE = 16 * 1024 * 1024
+JSON_LINE = 256 * 1024
+FILES, ENTRIES, CALLS = 10000, 50000, 200000
 BUDGET = 1024 * 1024 * 1024  # `stop` ends most runs before this.
 MARKS = {'claude': (b'"usage"',), 'codex': (b'"token_count"', b'"session_meta"', b'"turn_context"')}  # Other lines are passed over unread.
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -38,8 +41,9 @@ def _open(path, directory=False):
 
 def _files(state, cutoff, stop, found):
     skipped, seen = state['skipped'], state['seen'] = {}, []
+    left = ENTRIES
     for tool, root in roots().items():
-        missed = 0
+        missed = dict(files=0, lines=0)
         folders = [('projects', -1)] if tool == 'claude' else [('sessions', 3), ('archived_sessions', 0)]
         pending = [(os.path.realpath(os.path.join(root, name)), depth) for name, depth in folders]  # The person may keep these behind a link of their own.
         while pending:
@@ -51,37 +55,50 @@ def _files(state, cutoff, stop, found):
             except FileNotFoundError:
                 continue
             except OSError:
-                missed += 1
+                missed['files'] += 1
                 continue
-            skipped.setdefault(tool, dict(files=0, lines=0))
+            skipped[tool] = missed
             try:
                 with os.scandir(folder) as entries:
                     for index, entry in enumerate(entries):
                         if index and index % 128 == 0 and stop():
                             return False
+                        if not left:
+                            # Count the unfinished folder. Its remaining size is unknown.
+                            missed['files'] += 1 + len(pending)
+                            pending.clear()
+                            break
+                        left -= 1
                         name = entry.name
                         child = os.path.join(path, name)
+                        if len(child) > 1024:
+                            missed['files'] += 1
+                            continue
                         if name.endswith('.jsonl') and tool not in seen:
                             seen.append(tool)
                         try:
                             if depth and entry.is_dir(follow_symlinks=False):
                                 if depth < 0 or (name.isdigit() and len(name) == (4 if depth == 3 else 2)):
-                                    pending.append((child, depth - 1))
+                                    if len(pending) < 4096:
+                                        pending.append((child, depth - 1))
+                                    else:
+                                        missed['files'] += 1
                             elif entry.is_symlink() or (depth <= 0 and name.endswith('.jsonl')):
                                 info = entry.stat(follow_symlinks=False)
                                 if not stat.S_ISREG(info.st_mode):
-                                    missed += 1
+                                    missed['files'] += 1
                                 elif info.st_mtime >= cutoff:
-                                    found.append((info.st_mtime, child, tool, info))
+                                    heapq.heappush(found, (info.st_mtime, child, tool, info))
+                                    if len(found) > FILES:
+                                        dropped = heapq.heappop(found)
+                                        skipped[dropped[2]]['files'] += 1
                         except OSError:
-                            missed += 1
+                            missed['files'] += 1
             except OSError:
-                missed += 1
+                missed['files'] += 1
             finally:
                 os.close(folder)
-        if tool in skipped:
-            skipped[tool]['files'] = missed
-        elif missed:
+        if tool not in skipped and missed['files']:
             skipped[tool] = None
     return True
 
@@ -127,15 +144,19 @@ def _remove(state, tool, call):
 
 
 def _record(state, tool, call, stamp, project, counts, cutoff):
-    if stamp < cutoff or stamp > cutoff + KEEP:
-        return
     hour = int(stamp // 3600) * 3600
+    if hour <= cutoff or stamp > cutoff + KEEP:
+        return
     calls = state['calls']
     if call in calls:
         # A copy cannot move a call. Claude can finish reporting it in a later run.
-        if tool == 'codex':
+        previous = calls[call]
+        if tool == 'codex' or any(a < b for a, b in zip(counts, previous[2:])):
             return
+        hour = previous[0]
         project = _remove(state, tool, call)
+    elif len(calls) >= CALLS:
+        raise ValueError
     calls[call] = [hour, project, *counts]
     bucket = state['hours'].setdefault(str(hour), {}).setdefault(tool, {}).setdefault(project, [0, 0, 0])
     for i, value in enumerate(counts):
@@ -217,6 +238,7 @@ def _scan(file, state, cursor, tool, places, cutoff, stop, budget):
         if 'discard' in cursor or len(line) > LINE:
             if not line.endswith(b'\n'):
                 cursor['discard'] = file.tell()
+                del line
                 continue
             cursor.pop('discard', None)
             cursor['skipped'] += 1
@@ -227,18 +249,47 @@ def _scan(file, state, cursor, tool, places, cutoff, stop, budget):
             break
         elif any(mark in line for mark in MARKS[tool]):
             try:
+                if len(line) > JSON_LINE:
+                    raise ValueError
                 _line(state, cursor, tool, line, places, cutoff)
             except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, OSError):
                 cursor['skipped'] += 1
         cursor['pos'] = file.tell()
+        del line  # Release up to 16 MiB before reading the next line.
     return budget
 
 
-def read(state, places, now, stop):
+def expire(state, now):
     cutoff = now.timestamp() - KEEP
-    oldest = int(cutoff // 3600) * 3600
-    state['calls'] = {key: v for key, v in state.get('calls', {}).items() if v[0] >= oldest}
-    state['hours'] = {key: v for key, v in state.get('hours', {}).items() if int(key) >= oldest}
+    calls = state.setdefault('calls', {})
+    hours = state.setdefault('hours', {})
+    files = state.get('files', {})
+    forks = state.get('forks', {})
+    if len(calls) > CALLS or len(files) > FILES:
+        # Rebuild an older, larger index from source under the new limits.
+        state.clear()
+        state.update(calls={}, hours={})
+        return True
+    before = len(calls) + len(hours) + len(forks) + len(files)
+    for key in list(calls):
+        if calls[key][0] <= cutoff:
+            del calls[key]
+    for key in list(hours):
+        if int(key) <= cutoff:
+            del hours[key]
+    for key in list(forks):
+        if key not in calls:
+            del forks[key]
+    # A Codex total is a baseline. Replay the file if needed, never count it as a new call.
+    for key in list(files):
+        if 'stamp' in files[key] and files[key]['stamp'] <= cutoff:
+            del files[key]
+    return before != len(calls) + len(hours) + len(forks) + len(files)
+
+
+def read(state, places, now, stop):
+    expire(state, now)
+    cutoff = now.timestamp() - KEEP
     places = sorted(places, key=lambda pair: -len(pair[1]))
     found = []
     if not _files(state, cutoff, stop, found):
@@ -272,12 +323,14 @@ def read(state, places, now, stop):
         done += cursor.get('partial', cursor.get('discard', cursor['pos']))
     # Tied or missing header times: an exact match in the parent wins even if read later.
     forks = state.get('forks', {})
-    for call, parent in list(forks.items()):
+    for call in list(forks):
+        parent = forks[call]
         if call not in state['calls']:
             del forks[call]
         elif parent in state['calls'] and parent != call:
             _remove(state, 'codex', call)
             del forks[call]
+    expire(state, now)
     return state, 100 if done == total else done * 100 // total
 
 
