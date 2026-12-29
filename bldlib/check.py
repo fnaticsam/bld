@@ -161,8 +161,14 @@ def my_devices(status):
 
 
 def own_devices(status):
-    """The same devices as [(name, addresses)]."""
-    return [(' '.join(store.shown(f'{one["name"]} ({one["system"]})').split()), one['addresses']) for one in my_devices(status)]
+    """The same devices as [(name, addresses)], with phones and tablets first."""
+    systems = {'ios': 'iPhone or iPad', 'android': 'Android', 'macos': 'Mac', 'windows': 'Windows', 'linux': 'Linux'}
+    devices = []
+    for one in sorted(my_devices(status), key=lambda one: one['system'].lower() not in ('ios', 'android')):
+        system = systems.get(one['system'].lower())  # Text from Tailscale, so only the kinds known here are shown.
+        name = f'{one["name"]} ({system or "kind unknown"})'
+        devices.append((' '.join(store.shown(name).split()), one['addresses']))
+    return devices
 
 
 def _window(path, handler, port):

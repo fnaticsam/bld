@@ -293,14 +293,14 @@ class Guards(unittest.TestCase):
                 if listed:
                     changes.write(path, listed if isinstance(listed, str) else json.dumps({'cockpit': {'devices': listed}}))
                 with unittest.mock.patch.object(check, 'tailscale', return_value=status), unittest.mock.patch.multiple(services, start=right, wait=right, answers=right, insist=right), \
-                        unittest.mock.patch.multiple(setup, _yes=right, _may_end_lanes=right, _end_lanes=right, _ask=lambda _, __, read: read(str([line.split()[1] for line in said.getvalue().split('\n') if ' (iOS)' in line].index('new') + 1))):
+                        unittest.mock.patch.multiple(setup, _yes=right, _may_end_lanes=right, _end_lanes=right, _ask=lambda _, __, read: read(str([line.split()[1] for line in said.getvalue().split('\n') if ' (iPhone or iPad)' in line].index('new') + 1))):
                     if isinstance(end, str):
                         with self.assertRaises(store.Refused) as refused:
                             setup.allow_phone(prove, held)
                         self.assertEqual((refused.exception.code, setup._answers()), (end, answers))
                     else:
                         self.assertTrue(setup.allow_phone(right, held))
-                        self.assertEqual((setup.window_devices(), setup._answers()['devices'], 'lost (iOS)' in said.getvalue()), (end, end, True))
+                        self.assertEqual((setup.window_devices(), setup._answers()['devices'], 'lost (iPhone or iPad)' in said.getvalue()), (end, end, True))
 
     def test_the_list_says_which_value_is_replaced(self):
         changes.write(self.path, json.dumps({'port': 4700}))
@@ -993,21 +993,21 @@ class Guards(unittest.TestCase):
         for chosen in ['100.64.0.2'], ['100.64.0.2', '100.64.0.7']:  # The second one also adds a device.
             said, *lists = run(chosen)
             self.assertEqual(lists, [less] * 3)
-            self.assertRegex(said, r'^Taken off: tablet \(iOS\)\. .* window restarts\. Your other choices were not carried out\.\nFirst correct this: x$')
+            self.assertRegex(said, r'^Taken off: tablet \(iPhone or iPad\)\. .* window restarts\. Your other choices were not carried out\.\nFirst correct this: x$')
         self.assertIn('after a power cut it could come in again', run(both[:1], sure=False)[0])
         self.assertEqual(run(both[:1], setup._in_home('settings.json'))[1:], (less, both, less))  # It broke off between the two lists.
         for how in {'broken': window}, {'now': '{"cockpit": {"devices": 7}}'}:
             said, _, saved, _ = run(both[:1], **how)
-            self.assertEqual((said[:27], 'remove it in Tailscale' in said, 'Taken off' in said, saved), ('STILL let in: tablet (iOS).', True, False, both))
+            self.assertEqual((said.partition('. ')[0] + '.', 'remove it in Tailscale' in said, 'Taken off' in said, saved), ('STILL let in: tablet (iPhone or iPad).', True, False, both))
         real(window, json.dumps({'cockpit': {'devices': both}})), setup._write_answers({'devices': both})
         with unittest.mock.patch.object(check, 'tailscale', return_value=tablet):  # On the page a second one can be taken off after the first, and Ctrl-C then keeps that one in.
             finder = setup.Finder({'devices': both}, {})
             finder.chosen = [one for one in both if not one.endswith('4')]
             finder.take_off()
             finder.chosen = both[:2]
-            self.assertRegex(finder.kept_in(store.stopped), r'^Still let in: 100\.64\.0\.9; taken off: tablet \(iOS\)\. From now on')
+            self.assertRegex(finder.kept_in(store.stopped), r'^Still let in: 100\.64\.0\.9; taken off: tablet \(iPhone or iPad\)\. From now on')
             closed = str(finder.anyway(store.Refused('no_answer', f'The terminal is closed. {store.stopped}')))
-            self.assertRegex(closed, r'^Still let in: 100\.64\.0\.9; the terminal is closed\. Taken off: tablet \(iOS\)\. ')
+            self.assertRegex(closed, r'^Still let in: 100\.64\.0\.9; the terminal is closed\. Taken off: tablet \(iPhone or iPad\)\. ')
             finder.chosen = both  # Chosen again, so nobody says that it is out.
             self.assertEqual(finder.told, '')
             finder.chosen = both[:2]
@@ -1028,11 +1028,11 @@ class Guards(unittest.TestCase):
         with unittest.mock.patch.object(check, 'tailscale', return_value=tablet):
             finder = setup.Finder({'devices': both[:4]}, {})
             finder.chosen = both[:2]
-            self.assertEqual(finder.kept_in('Nothing was written.'), 'Still let in: tablet (iOS); nothing was written.')
+            self.assertEqual(finder.kept_in('Nothing was written.'), 'Still let in: tablet (iPhone or iPad); nothing was written.')
             with unittest.mock.patch.multiple(phone, _no_password=lambda: '', _sudo=unittest.mock.Mock(side_effect=[KeyboardInterrupt, True])), self.assertRaises(store.Refused) as stop:
                 phone._prove_owner()
-            self.assertRegex(str(finder.anyway(stop.exception)), r'^Still let in: tablet \(iOS\); the password was not confirmed, so nothing was changed\.')
-            self.assertIn('STILL let in: tablet (iOS).', str(finder.anyway(store.Refused('unclear', 'x'))))
+            self.assertRegex(str(finder.anyway(stop.exception)), r'^Still let in: tablet \(iPhone or iPad\); the password was not confirmed, so nothing was changed\.')
+            self.assertIn('STILL let in: tablet (iPhone or iPad).', str(finder.anyway(store.Refused('unclear', 'x'))))
 
     def test_a_device_goes_with_every_address_that_the_window_lets_in_or_the_rest_is_named(self):
         window, status = setup._in_home('project/.ultimate/settings.json'), {'BackendState': 'Running', 'Self': {'UserID': 1}, 'Peer': {'a': {
@@ -1059,13 +1059,13 @@ class Guards(unittest.TestCase):
                 setup.command_setup([])
             return changes.read_json(window)['cockpit']['devices'], str(end.exception) or store.stopped
         for way in 'terminal', 'page':
-            for first, then, stay, said in ((status, status, [], r'^Taken off: tablet \(iOS\)\.(?!.*let in:)'), (status, {}, [], r'^Taken off: 100\.64\.0\.4, fd7a::4\.(?!.*let in:)'),
+            for first, then, stay, said in ((status, status, [], r'^Taken off: tablet \(iPhone or iPad\)\.(?!.*let in:)'), (status, {}, [], r'^Taken off: 100\.64\.0\.4, fd7a::4\.(?!.*let in:)'),
                                             ({}, {}, ['fd7a::4'], r'^Taken off: 100\.64\.0\.4\. .* Still let in: fd7a::4\.')):
                 now, words = stopped(way, first, then, ['100.64.0.2'])
                 self.assertEqual(now, ['100.64.0.2', *stay])
                 self.assertRegex(words, said)
             self.assertEqual(stopped(way, status, status, saved), (listed, 'Not confirmed.'))  # A ticked one loses nothing.
-            self.assertEqual(stopped(way, status, status, ['100.64.0.2'], KeyboardInterrupt), (listed, 'Still let in: tablet (iOS); nothing was written.'))
+            self.assertEqual(stopped(way, status, status, ['100.64.0.2'], KeyboardInterrupt), (listed, 'Still let in: tablet (iPhone or iPad); nothing was written.'))
 
     def test_a_typed_address_stands_for_its_whole_device(self):
         window, phone, laptop = setup._in_home('project/.ultimate/settings.json'), ['100.64.0.4', 'fd7a::4'], ['100.64.0.5', 'fd7a::5']

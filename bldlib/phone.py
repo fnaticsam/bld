@@ -183,8 +183,8 @@ def add(name='phone'):
 def _add(name, held):
     from bldlib import changes, setup  # Here, because setup needs this part too.
     new = setup.allow_phone(lambda: _prove_owner(command='bld phone add' if MAC else 'bld phone add. Or choose the phone in: bld setup'), held)
-    unknown = ('If the phone shows "403" and no place for the code, bld does not know it yet. ' if MAC else 'No device was added. If your phone cannot open bld: ') + (
-        'Log in to Tailscale on the phone with your own account, then run this again and choose it. If you chose it before, run: bld service start')
+    unknown = ('If the phone shows "403" and no place for the code, bld does not know it yet. ' if MAC else 'No device was added. ') + (
+        'If you chose it before, run: bld service start')
     if not MAC:  # There the window knows a device by its address in Tailscale alone.
         print('Open bld on the phone. It needs no code.' if new else unknown)
         return

@@ -256,6 +256,11 @@ const project = (path) => S.s.projects?.find((p) => p.path === path) ?? S.names[
 const device = (id) => S.s.devices?.find((d) => d.id === id)?.name ?? id
 const mate = (id) => S.a.fleet.find((one) => one.id === id)
 const SYSTEMS = { macos: 'Mac', linux: 'Linux', windows: 'Windows' }
+const DEVICE_SYSTEMS = { ...SYSTEMS, ios: 'iPhone or iPad', android: 'Android' }
+const deviceLabel = (d) => {
+  const system = d.system.toLowerCase()
+  return `${d.name} (${Object.hasOwn(DEVICE_SYSTEMS, system) ? DEVICE_SYSTEMS[system] : 'kind unknown'})`
+}
 const isPhone = (d) => ['ios', 'android'].includes(d.system.toLowerCase())
 const warning = (d) => isPhone(d) ? '' : small(['macos', 'windows'].includes(d.system.toLowerCase()) ? 'Only if no agents run there' : 'If agents run there, never. A program there could open bld in your name', 'warn')
 function when(seconds) {
@@ -328,12 +333,13 @@ const SCREENS = {
   },
 
   phone() {
-    const all = S.s.devices, away = S.a.devices.filter((id) => !all?.some((d) => d.id === id)), login = S.s.tailscale?.login
+    const all = S.s.devices?.slice().sort((a, b) => Number(isPhone(b)) - Number(isPhone(a)))
+    const away = S.a.devices.filter((id) => !all?.some((d) => d.id === id)), login = S.s.tailscale?.login
     const join = html`${steps([html`On your phone, get the <b>Tailscale</b> app.`, login ? html`Sign in as <b>${login}</b>.` : 'Sign in with the same account.', 'Switch it on.'], all?.length ? '' : 'big')}${again}`
     const on = { step: 5, c: 'yellow', main: next('extras', S.a.devices.length ? 'Continue' : 'Continue without a phone'), back: back('fleet') }
     if (all && !all.length && !away.length) return { ...on, id: 'none', t: 'No phone yet', h: 'No phone here yet.', p: 'It joins your network through the Tailscale app.', art: html`${face('wide')}<span class="wire cut"></span>${DASH}`, work: join }
     return { ...on, t: 'Phone', h: 'Which is your phone?', p: 'Only what you tick here can open bld.', art: link(S.a.devices.length > 0),
-      work: all ? html`<ul class="rows">${all.map((d) => mate(d.id) ? tick('devices', d.id, d.name, small('In your fleet. Agents run there, so never'), { off: true }) : tick('devices', d.id, d.name, warning(d)))}${away.map((id) => tick('devices', id, id, small('Not in your network now')))}${tick('devices', 'this', S.s.computer, small('This computer. Agents run here, so never'), { off: true })}</ul>
+      work: all ? html`<ul class="rows">${all.map((d) => mate(d.id) ? tick('devices', d.id, deviceLabel(d), small('In your fleet. Agents run there, so never'), { off: true }) : tick('devices', d.id, deviceLabel(d), warning(d)))}${away.map((id) => tick('devices', id, id, small('Not in your network now')))}${tick('devices', 'this', S.s.computer, small('This computer. Agents run here, so never'), { off: true })}</ul>
         ${!all.some(isPhone) && html`<details><summary>Your phone is not here?</summary>${join}</details>`}` : html`<p class="none">Looking for your devices</p>` }
   },
 
@@ -412,7 +418,7 @@ const SCREENS = {
       main: over ? { label: 'Get a new code', act: 'code' } : null, wait: shown ? 'Waiting for your phone' : 'Waiting for your terminal', act: under('Back', 'back'), note: skip }
   },
 
-  allow: () => ({ step: 10, c: 'green', t: 'Let it answer', h: S.s.phone.needs_code ? 'Paired. May it answer, too?' : 'May it answer, too?', p: 'It can read already. Your yes in the terminal lets it answer for 30 days.', art: html`${face('wide')}<em class="ask up">?</em>${face('tall')}`,
+  allow: () => ({ step: 10, c: 'green', t: 'Let it answer', h: S.s.phone.needs_code ? 'Paired. May it answer Claude Code, too?' : 'May it answer Claude Code, too?', p: 'It can read already. Your yes in the terminal lets it answer for 30 days.', art: html`${face('wide')}<em class="ask up">?</em>${face('tall')}`,
     work: html`<div class="beside"><div>${box(['May your phone answer Claude Code, for 30 days?', '', 'Stop it any time with: bld answers off', '', 'Let it answer? (y/n)'])}</div>${phone('inbox')}</div>`, wait: 'Waiting for your terminal' }),
 
   question() {

@@ -372,6 +372,11 @@ def _list(text, known):
         print(f'  {number}  {name}  {", ".join(places)}')
 
 
+def _device_order(devices, known):
+    order = {address: n for n, (_, addresses) in enumerate(known) for address in addresses}
+    return sorted(devices, key=lambda one: order.get(check.plain(one), len(known)))
+
+
 NOT_NAMED = ('Tailscale does not say which addresses this computer has. Without them bld takes no new device and no new computer: one that runs agents could answer in your name. '
              'Nothing was written. Start Tailscale and sign in, then try again. Or go on without it now and add it later: a phone with bld phone add, a computer with bld computers add.')
 
@@ -818,7 +823,8 @@ class TerminalWay:
               'Which of your devices may open bld? Tailscale shows no other device of yours yet. Your phone can come later: docs/start.md, step 4.', known)
         finder.first = {address: addresses[0] for _, addresses in known for address in addresses}
         print(unread(old), end='\n' * bool(unread(old)))
-        devices = _ask('Their numbers or Tailscale addresses, with commas between them. Write - to choose none now', ', '.join([] if unread(old) else finder.still_listed()) or '-',
+        suggested = [] if unread(old) else _device_order(finder.still_listed(), known)
+        devices = _ask('Their numbers or Tailscale addresses, with commas between them. Write - to choose none now', ', '.join(suggested) or '-',
                        _read_devices(known, old, status))
         allow = ('claude' in agents or _joined()) and _may_use_bld(old)
         print('\nThree starter skills come with bld. A skill is a set of instructions for your agents:')
@@ -882,7 +888,10 @@ def allow_phone(prove, held):
         raise store.Refused('no_tailscale', 'Tailscale does not answer on this computer, so bld cannot list your devices. Nothing was changed. Start Tailscale, then run this again.')
     if answers:
         _fleet({}, answers, answers['devices'], status)  # Before any way out below: on a Mac the code for the phone comes next.
-    known = [(name, addresses) for name, addresses in check.own_devices(status) if not set(addresses) <= set(map(check.plain, answers.get('devices', [])))] if answers else []
+    print('If your phone is missing, open Tailscale on it, sign in with the same account, and run bld phone add again.')
+    own = check.own_devices(status) if answers else []
+    allowed = set(map(check.plain, listed or ()))
+    known = [(name, addresses) for name, addresses in own if not set(addresses) <= allowed]
     if not known:
         return False
 
@@ -899,9 +908,9 @@ def allow_phone(prove, held):
         return False
     devices, others = list(dict.fromkeys(map(check.plain, answers['devices'] + chosen))), _others()
     _fleet({}, answers, devices, status)
-    names = {address: name for name, addresses in check.own_devices(status) for address in addresses}
+    names = {address: name for name, addresses in own for address in addresses}
     print('\nThen these may open bld, and no others:')
-    for address in devices:
+    for address in _device_order(devices, own):
         print(f'  {address}  {names.get(address, "not among your devices in Tailscale now")}')
     unseen = _unseen({**answers, 'devices': devices}, answers)
     print('\n'.join(unseen))
