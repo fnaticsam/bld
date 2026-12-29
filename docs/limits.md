@@ -19,6 +19,8 @@ bld reads the history of the project folders in your settings with Git, includin
 
 The telemetry folder belongs to bld, so keep nothing of your own in it. Switching Telemetry off deletes `summary.json`, `tokens.json`, `repos.json` and bld’s own marker and temporary files there. It leaves every other file. bld recognises its telemetry folder only by its number on the drive. If you replace that folder with your own, the new one can get the same number. Switching Telemetry off or running undo can then delete files in it that have the same names as bld's: those three, `on`, `off`, `lock` and bld's temporary names. If you edited the job file, bld stops counting but leaves that file for you to delete. Each Git call ends after 2 seconds, but its memory has no ceiling of its own.
 
+If the summary file is damaged or cannot be read, Telemetry can still show old or wrong numbers, and the mark beside the time can stay green.
+
 Usage stamped more than 5 minutes ahead of this computer’s clock may be missing. It can also delay later usage of the same chat.
 
 Do not move or replace bld’s folder while a bld command runs. A count under way could then still save numbers after you switched Telemetry off.
