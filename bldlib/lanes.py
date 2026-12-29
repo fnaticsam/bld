@@ -447,10 +447,12 @@ def server_command():
     return [*_tmux(), '-D']
 
 
-def _ask_tmux(*arguments, env=None, limit=10):
+def _ask_tmux(*arguments, env=None, limit=10, starting=False):
     try:
         return subprocess.run([*_tmux(), *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, cwd='/', timeout=limit)
     except subprocess.TimeoutExpired:  # Never taken for `no lane runs`: then lanes would end unasked.
+        if starting:
+            raise _start_unknown() from None
         raise store.Refused('no_answer', 'The terminal server that holds your lanes has not answered for ten seconds, so bld cannot tell which lanes run. '
                             'See whether your lanes still react, then try again. If they stay frozen, restart this computer: that ends them, and their chats stay. '
                             'The window by itself can still be stopped with: bld service stop') from None
@@ -759,12 +761,15 @@ def _in_login_session():
     buffer = ctypes.create_string_buffer(48)
     if ctypes.CDLL(None).getaudit_addr(buffer, 48):
         return False
-    screen = subprocess.run(['/bin/launchctl', 'print', f'gui/{os.getuid()}'], capture_output=True, text=True).stdout
+    try:
+        screen = subprocess.run(['/bin/launchctl', 'print', f'gui/{os.getuid()}'], capture_output=True, text=True, timeout=2).stdout
+    except subprocess.TimeoutExpired:
+        raise store.Refused('no_server', "This Mac did not answer about its login session. Try again with bld start.") from None
     return re.search(r'\basid = (\d+)', screen + 'asid = 0')[1] == str(int.from_bytes(buffer.raw[36:40], sys.byteorder))
 
 
 def _serve():
-    if _ask_tmux('show-options', '-g').returncode == 0:
+    if _ask_tmux('show-options', '-g', starting=True).returncode == 0:
         return
     if procs.MAC and not _in_login_session():
         from bldlib import services  # Here, because services needs this part too.
@@ -773,17 +778,14 @@ def _serve():
         raise store.Refused('no_server', "Lanes on a Mac must start in the session of its own screen, or Claude Code is signed out there. "
                             'Run once: bld setup. Or start this lane in the Terminal app on the Mac itself.')
     small = {name: os.environ[name] for name in ('HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR') if name in os.environ}
-    from bldlib import changes
-    inside = {}
-    with _or_not_known(inside, 'perhaps it does'):
-        inside = _in_window(os.getpid())
-    with changes.alone() if inside else contextlib.nullcontext():  # Not while a command that restarts the window works: the lane would end unasked.
-        subprocess.Popen(server_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, cwd='/', env=small)
-        for _ in range(50):
-            time.sleep(0.1)
-            if _ask_tmux('show-options', '-g').returncode == 0:
-                return
+    subprocess.Popen(server_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, cwd='/', env=small)
+    until = time.monotonic() + 5
+    while (left := until - time.monotonic()) > 0:
+        time.sleep(min(0.1, left))
+        left = until - time.monotonic()
+        if left > 0 and _ask_tmux('show-options', '-g', limit=left, starting=True).returncode == 0:
+            return
     raise store.Refused('no_server', 'tmux did not start. Look for its error with: ' + shlex.join(server_command()))
 
 
@@ -842,8 +844,24 @@ def _ultimate_program():
     return [node, caller.SHUT, launcher, '--no-open']
 
 
-# The pane waits until its process is in the notebook. The folder goes to `cd`: tmux itself runs a `#(...)` in the folder it gets.
-WAIT = '"$1" -S "$2" wait-for "$3"; cd -- "$4" && shift 4 && exec "$@"'
+def _start_unknown():
+    return store.Refused('no_answer', 'bld could not confirm whether the lane started. Look with bld lanes, then try again if it is not running.')
+
+
+# The pane waits until its process is in the notebook, and ends without its agent when nobody releases it. It waits two seconds longer than the
+# one who releases it, so a release that arrived always starts the agent. The folder goes to `cd`: tmux itself runs a `#(...)` in the folder it gets.
+WAIT = """cd -- "$1" || exit
+"$2" -I -S -c '
+import subprocess, sys, time
+until = float(sys.argv[4]) + 2 - time.clock_gettime(time.CLOCK_MONOTONIC)
+try:
+    sys.exit(subprocess.call([sys.argv[1], "-S", sys.argv[2], "-N", "wait-for", sys.argv[3]], timeout=max(0, until)))
+except subprocess.TimeoutExpired:
+    sys.exit(1)
+' "$3" "$4" "$5" "$6" || exit
+shift 6
+exec "$@"
+"""
 
 
 def _run(db, lane_id, terminal, folder, command, ultimate=False):
@@ -852,23 +870,29 @@ def _run(db, lane_id, terminal, folder, command, ultimate=False):
     update = list(environment)
     if ultimate:
         # Mark old server variables absent in this session too.
-        update += [name for line in _ask_tmux('-N', 'show-environment', '-g', env=environment).stdout.splitlines()
+        update += [name for line in _ask_tmux('-N', 'show-environment', '-g', env=environment, starting=True).stdout.splitlines()
                    if (name := line.partition('=')[0]) and re.fullmatch('[A-Za-z_][A-Za-z0-9_]*', name) and _window_variable(name)]
-    program = ['/bin/sh', '-c', WAIT, 'bld', _tmux()[0], _socket(), terminal, folder, *command]
+    until = time.clock_gettime(time.CLOCK_MONOTONIC) + 15
+    channel = terminal + '-' + store.new_id()
+    program = ['/bin/sh', '-c', WAIT, 'bld', folder, sys.executable, _tmux()[0], _socket(), channel, str(until), *command]
     # tmux copies the named variables from its caller, so no value shows up in the argument list of a program.
     # `-N`: without a server this fails, and tmux starts none by itself.
-    # No limit here and for the go below: _serve just had an answer, and a frozen server would still open the terminal later, with nobody to give it the go.
     made = _ask_tmux('-N', 'set-option', '-g', 'update-environment', ' '.join(update), ';', 'set-option', '-g', 'mouse', 'on', ';',
                      'set-option', '-g', 'status-right', ' leave: Ctrl-b, then d ', ';',
                      'new-session', '-d', '-P', '-F', '#{pane_pid}', '-s', terminal, '-x', '150', '-y', '50',
                      # A `;` at the end of a word would end the command for tmux.
-                     *(one[:-1] + '\\;' if one.endswith(';') else one for one in program), env=environment, limit=None)
+                     *(one[:-1] + '\\;' if one.endswith(';') else one for one in program), env=environment, limit=5, starting=True)
     if made.returncode:
         raise store.Refused('not_started', 'tmux could not start the lane: ' + made.stderr.strip())
     pid = int(made.stdout)
+    started = procs.born(pid)
+    if started is None:
+        raise _start_unknown()
     with store.write(db):
-        db.execute('INSERT OR REPLACE INTO starts VALUES (?, ?, ?)', (lane_id, pid, procs.born(pid)))
-    _ask_tmux('wait-for', '-S', terminal, limit=None)
+        db.execute('INSERT OR REPLACE INTO starts VALUES (?, ?, ?)', (lane_id, pid, started))
+    left = until - time.clock_gettime(time.CLOCK_MONOTONIC)
+    if left <= 0 or _ask_tmux('wait-for', '-S', channel, limit=left, starting=True).returncode:
+        raise _start_unknown()
 
 
 def _typed(text):
@@ -902,11 +926,8 @@ def command_start(arguments):
     if agent not in (None, *AGENTS) or not 1 <= len(rest) <= 2 or rest[0].startswith('-'):
         raise usage
     name = rest[0]
-    if len(rest) > 1:
-        agent, folder = agent or 'claude', os.path.realpath(rest[1])
-    else:
-        agent, folder = _meant(name, agent)
-    waits, look = _start(name, agent, folder)
+    folder = os.path.realpath(rest[1]) if len(rest) > 1 else None
+    waits, look, folder = _start(name, agent, folder)
     if waits:
         print(f'"{name}" waits for you: open it once with {look}. If you trust {folder}, choose "Yes, I trust this folder". "No" stands first. If it asks nothing there, run: bld check')
     else:
@@ -915,30 +936,42 @@ def command_start(arguments):
 
 
 def _start(name, agent, folder, task=None):
-    """Opens a lane, a Claude Code with its first `task`. Returns whether it still waits for its owner, and the command that shows it."""
-    if agent != 'ultimate' and not NAME.fullmatch(name):
-        raise store.Refused('bad_name', 'A lane name has up to 40 letters, digits, dots, dashes or underscores, and no spaces.')
-    if not os.path.isdir(folder):
-        raise store.Refused('no_folder', f'There is no folder {folder}. Create it first.')
-    if agent != 'ultimate':
-        program = _program(agent)
-        if not program:
-            raise store.Refused('no_agent', f'{agent} is not installed, or not on your PATH.')
-        command = [program, '--name', name, *filter(None, [task])] if agent == 'claude' else [program]
-    with store.notebook() as db:
-        store.tidy(db)
-        lane_id = _lasting_id(db, agent, folder, name)
-        terminal = _terminal(lane_id, 'ultimate' if agent == 'ultimate' else name)
-        if live(db, lane_id) or _runs(terminal):
-            name = db.execute('SELECT name FROM lanes WHERE id = ?', (lane_id,)).fetchone()['name']
-            raise store.Refused('lane_runs', f'"{name}" already runs in {folder}. Look at it with: {_to_open(db, name, lane_id)}')
-        if agent == 'ultimate':
-            if _place(folder):
-                raise store.Refused('lane_runs', f'A Pi Durable agent already runs in {folder}, in a terminal of its own. Look for it there.')
-            command = [*_ultimate_program(), folder]
-        with store.write(db):
-            _save_lane(db, lane_id, agent, name, folder, True)
-        _run(db, lane_id, terminal, folder, command, agent == 'ultimate')
+    """Opens a lane, a Claude Code with its first `task`. Returns whether it waits for its owner, the command that shows it, and its folder."""
+    if folder is not None:
+        agent = agent or 'claude'
+    programs = {one: _program(one) for one in (('claude', 'codex') if agent is None else (agent,)) if one != 'ultimate'}
+    from bldlib import changes
+    with contextlib.ExitStack() as opened:
+        with changes.alone(wait_for_start=True):
+            db = None
+            if folder is None:
+                db = opened.enter_context(store.notebook())
+                agent, folder = _meant(db, name, agent)
+            if agent != 'ultimate' and not NAME.fullmatch(name):
+                raise store.Refused('bad_name', 'A lane name has up to 40 letters, digits, dots, dashes or underscores, and no spaces.')
+            if not os.path.isdir(folder):
+                raise store.Refused('no_folder', f'There is no folder {folder}. Create it first.')
+            if agent != 'ultimate':
+                program = programs[agent]
+                if not program:
+                    raise store.Refused('no_agent', f'{agent} is not installed, or not on your PATH.')
+                command = [program, '--name', name, *filter(None, [task])] if agent == 'claude' else [program]
+            if db is None:
+                db = opened.enter_context(store.notebook())
+            store.tidy(db)
+            lane_id = _lasting_id(db, agent, folder, name)
+            terminal = _terminal(lane_id, 'ultimate' if agent == 'ultimate' else name)
+            if live(db, lane_id) or _runs(terminal):
+                row = db.execute('SELECT name FROM lanes WHERE id = ?', (lane_id,)).fetchone()
+                name = row['name'] if row else name
+                raise store.Refused('lane_runs', f'"{name}" already runs in {folder}. Look at it with: {_to_open(db, name, lane_id)}')
+            if agent == 'ultimate':
+                if _place(folder):
+                    raise store.Refused('lane_runs', f'A Pi Durable agent already runs in {folder}, in a terminal of its own. Look for it there.')
+                command = [*_ultimate_program(), folder]
+            with store.write(db):
+                _save_lane(db, lane_id, agent, name, folder, True)
+            _run(db, lane_id, terminal, folder, command, agent == 'ultimate')
         look = _to_open(db, name, lane_id)
         if agent == 'ultimate':
             _wait_for_ultimate(db, name, folder, terminal, look)
@@ -951,7 +984,7 @@ def _start(name, agent, folder, task=None):
             if agent == 'ultimate':
                 raise store.Refused('not_started', 'The Pi Durable agent stopped before it was ready. Run bld check, then try again with bld start.')
             raise store.Refused('not_started', f'{agent} stopped before it was ready. See why with: cd {_typed(folder)} && {os.path.basename(command[0])}')
-        return agent == 'claude' and not live(db, lane_id), look
+        return agent == 'claude' and not live(db, lane_id), look, folder
 
 
 # The first lane, at the end of setup
@@ -1005,10 +1038,9 @@ def first_state(answers):
         return {**found, 'is': 'failed' if 'failed' in _first or not _runs(agent_terminal) else 'starting'}
 
 
-def _meant(name, agent):
+def _meant(db, name, agent):
     """The kind of agent and the folder of the one lane with this name, or a new one in the current folder."""
-    with store.notebook() as db:
-        rows = db.execute('SELECT * FROM lanes WHERE lasting AND name = ? AND coalesce(?, provider) = provider ORDER BY created', (name, agent)).fetchall()
+    rows = db.execute('SELECT * FROM lanes WHERE lasting AND name = ? AND coalesce(?, provider) = provider ORDER BY created', (name, agent)).fetchall()
     if len(rows) > 1:
         listed = '\n'.join(f'  bld start {_typed(name)} --agent {row["provider"]} {_typed(row["folder"])}' for row in rows)
         raise store.Refused('several_lanes', f'Several lanes are called "{store.shown(name)}". Start the one you mean:\n{listed}')

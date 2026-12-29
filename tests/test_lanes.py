@@ -1,16 +1,31 @@
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import tests  # The guard, before all of bld.
-from bldlib import lanes, store
+from bldlib import changes, lanes, store
 
 MINE, THEIRS = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
 
 
 class Lanes(unittest.TestCase):
+    def test_only_a_released_pane_runs_its_agent(self):
+        with tempfile.TemporaryDirectory() as home:
+            tmux, waited, ran = (home + '/' + name for name in ('tmux', 'waited', 'ran'))
+            with open(tmux, 'w') as script:
+                script.write('#!/bin/sh\n: > "$2"\nexec /bin/sleep 10\n')
+            os.chmod(tmux, 0o700)
+            open_ = lambda: subprocess.run(['/bin/sh', '-c', lanes.WAIT, 'bld', home, sys.executable, tmux, waited, 'channel',
+                                            str(time.clock_gettime(time.CLOCK_MONOTONIC) - 1), '/bin/sh', '-c', ': > "$1"', 'agent', ran], timeout=8).returncode
+            self.assertEqual((open_(), os.path.exists(waited), os.path.exists(ran)), (1, True, False))
+            with open(tmux, 'w') as script:
+                script.write('#!/bin/sh\nexit 0\n')
+            self.assertEqual((open_(), os.path.exists(ran)), (0, True))
+
     def test_only_a_missing_account_ends_a_session_quietly(self):
         with mock.patch.dict(os.environ, {'CLAUDE_CODE_ENTRYPOINT': 'cli'}):
             with mock.patch('pwd.getpwuid', side_effect=KeyError('uid not found')):
@@ -22,6 +37,21 @@ class Lanes(unittest.TestCase):
         with mock.patch.dict(os.environ, {'PATH': '/usr/bin:/bin', 'HOME': '/nowhere'}):
             path = lanes._environment()['PATH']
             self.assertTrue(path.startswith('/usr/bin:/bin:') and lanes.other_bld(path) is None and lanes._with_bld(path) == path, path)
+
+    def test_start_uses_the_changes_lock_until_the_lane_is_noted(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'BLD_HOME': home}), \
+                mock.patch.multiple(lanes, _program=lambda _: '/codex', _runs=mock.Mock(), _run=mock.DEFAULT, live=lambda *_: not changes._alone and lanes._run.called) as fake, \
+                mock.patch.object(changes, '_holder', return_value=('bld undo', 'end it')) as holder:
+            fake['_run'].side_effect = lambda *_: self.assertTrue(changes._alone)
+            lanes._runs.side_effect = lambda _: not changes._alone and fake['_run'].called
+            with mock.patch.object(changes.fcntl, 'flock', side_effect=BlockingIOError), self.assertRaisesRegex(store.Refused, 'bld undo is at work'):
+                lanes._start('garden', 'codex', home)
+            lanes._runs.assert_not_called()
+            holder.return_value = ('bld start (process 42)', 'end it')
+            with mock.patch.object(changes.fcntl, 'flock', side_effect=[BlockingIOError, None]), mock.patch.object(lanes.time, 'sleep'):
+                lanes._start('garden', 'codex', home)
+            self.assertFalse(changes._alone)
+            fake['_run'].assert_called_once()
 
     def test_a_session_that_a_program_started_is_no_lane(self):
         kinds = ['cli', 'claude-vscode', 'pi-agent', 'sdk-ts', None]

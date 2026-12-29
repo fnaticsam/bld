@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 
 from bldlib import procs, store
 
@@ -174,10 +175,15 @@ def write(path, text):
 
 # One at a time
 
-def _holder(folder):
+def _holder(folder, until=None):
     """The command that holds bld's folder now, such as 'bld undo (process 7)', and how to end it."""
     if procs.MAC:
-        said = subprocess.run(['/usr/sbin/lsof', '-a', '-t', '-d', '^cwd', '--', store.home()], stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.split()
+        limit = 0.25 if until is None else until - time.monotonic()
+        said = []
+        if limit > 0:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                said = subprocess.run(['/usr/sbin/lsof', '-a', '-t', '-d', '^cwd', '--', store.home()],
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit).stdout.split()
     else:
         for _ in range(5):  # One look can miss a row, when other programs take or drop locks meanwhile.
             with open('/proc/locks') as file:
@@ -200,9 +206,9 @@ _alone = False  # Whether this process holds bld's folder.
 
 
 @contextlib.contextmanager
-def alone():
+def alone(wait_for_start=False):
     """Hold bld's folder for one of the commands that write the journal or the answers, or start or stop the window: setup, undo, phone add,
-    service start and service stop. The system lets go of it when the process ends, however that happens, and nothing has to be deleted. A command that holds it already, such as a
+    service start, service stop and lane start. The system lets go when the process ends. A command that holds it already, such as
     setup that pairs the phone too, just goes on, and only its first hold lets go."""
     global _alone
     if _alone:
@@ -214,9 +220,25 @@ def alone():
     store.private(home, 'folder')
     folder = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with contextlib.suppress(BlockingIOError, FileNotFoundError):
-            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            held = os.path.samestat(os.fstat(folder), os.stat(home))  # An undo can have taken the folder away a moment ago.
+        until = time.monotonic() + 10 if wait_for_start else None
+        retry_unknown = wait_for_start
+        while True:
+            try:
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = os.path.samestat(os.fstat(folder), os.stat(home))  # An undo can have taken the folder away a moment ago.
+                break
+            except FileNotFoundError:
+                break
+            except BlockingIOError:
+                if not wait_for_start or time.monotonic() >= until:
+                    break
+                who, _ = _holder(os.fstat(folder), until)
+                if who.startswith('bld start (process '):
+                    time.sleep(max(0, min(0.1, until - time.monotonic())))
+                elif who == 'Another bld command' and retry_unknown:
+                    retry_unknown = False  # The other start may have let go before we could name it.
+                else:
+                    break
     except OSError as error:
         os.close(folder)
         if made:
@@ -226,7 +248,7 @@ def alone():
                                        "bld needs a home folder on this computer's own disk, not on a network drive. Log in as a user who has one, then run this again.") from None
     try:
         if not held:
-            who, end = _holder(os.fstat(folder))
+            who, end = _holder(os.fstat(folder), until)
             raise store.Refused('busy', f'{who} is at work. Two at once could destroy the way back, so this one stops. '
                                         f'{store.stopped or "Nothing was changed."} Wait until the other one has ended, or {end}. Then run this again.')
         _alone = True

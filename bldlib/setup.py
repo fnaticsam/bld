@@ -2490,7 +2490,7 @@ def _undo(held, alone=False):
     if 'computers' not in made:  # An undo that did not finish has deleted that folder. It left their names here.
         others = sorted({*others, *log.get('others', [])})
     print(f'It removes the program and its settings from {_in_home()}.' if only_joined else f'It stops the window and removes the program and its settings from {_in_home()}. It leaves the folders window and project there, and names them at the end.')
-    print('Start no lane while undo runs. A lane that starts at that moment can end without warning, and lose what it has not saved.')
+    print('While undo runs, bld start refuses. Try again when undo is done.')
     if _joined():
         print('The computer whose window shows the lanes of this one is no longer let in.')
     if others:
@@ -2518,7 +2518,7 @@ def _undo(held, alone=False):
     if _read() != seen or _removed(log) != gone:
         print(MEANWHILE)
         return _undo(held, True)
-    if lanes.ending('lanes' in made).keys() - ends.keys():  # A `bld start` needs no lock, so each round looks.
+    if lanes.ending('lanes' in made).keys() - ends.keys():  # A lane could have started before undo took the lock.
         print('\nThe lanes that run changed meanwhile, so nothing was done yet. This is how it is now:')
         return _undo(held, True)
     _same_place(place)
