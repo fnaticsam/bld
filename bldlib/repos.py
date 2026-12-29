@@ -136,14 +136,18 @@ def read(state, places, now, zone, stop):
         try:
             gitdir = _git(folder, stop, 'rev-parse', '--git-common-dir', absent='repo')
             if gitdir is None:
+                if place in old:
+                    new['missing'].append(place)
                 continue
             if not gitdir:
                 raise Unreadable
             directory = os.stat(os.path.join(os.fsencode(folder), gitdir))
-            identity = hashlib.sha256(f'{directory.st_dev}:{directory.st_ino}'.encode()).hexdigest()
-            if identity in seen:
+            # Drive numbers distinguish folders on different drives only within this run.
+            folder_id = directory.st_dev, directory.st_ino
+            if folder_id in seen:
                 continue
-            seen.add(identity)
+            seen.add(folder_id)
+            identity = hashlib.sha256(str(directory.st_ino).encode()).hexdigest()
             cache = previous.get('commits') if isinstance(previous, dict) and previous.get('repo') == identity else None
             cache = cache if isinstance(cache, dict) else {}
             tip, branch = _branch(folder, stop)
@@ -175,7 +179,9 @@ def read(state, places, now, zone, stop):
     # Only use spare room for untouched caches. They help the next run.
     for place in new['missing']:
         previous = old.get(place)
-        if place not in checked and isinstance(previous, dict) and len(previous.get('commits', {})) <= left:
+        if place not in checked and isinstance(previous, dict):
+            if len(previous.get('commits', {})) > left:
+                previous = {**previous, 'commits': {}}  # Remember it was a Git project.
             new['repos'][place] = previous
             left -= len(previous.get('commits', {}))
     new['checked'] = sorted(checked)

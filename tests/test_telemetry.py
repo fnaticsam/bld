@@ -61,6 +61,11 @@ class Telemetry(unittest.TestCase):
             telemetry.command_telemetry(['off'])
         self.assertFalse(self.folder.exists())
 
+    def test_folder_number(self):
+        for number in (10001.0, True, 0, -1):
+            with mock.patch.object(telemetry, '_identity', return_value=int(number)):
+                self.assertFalse(telemetry._ours({'telemetry': {'folder': number}}, 0))
+
     def test_another_folder_is_refused(self):
         telemetry.command_telemetry(['on'])
         self.folder.rename(self.root / 'away')

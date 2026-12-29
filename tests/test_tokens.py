@@ -54,6 +54,10 @@ class Tokens(unittest.TestCase):
         self.assertEqual(self.count(), [[23, 'small', 10, 2, 5, 0]])
         self.assertEqual(self.result['codex'], dict(state='missing', reason='absent'))
         self.assertEqual(self.data['day']['rows'], [[6, 'small', 10, 2, 5, 0]])
+        next(iter(self.state['files'].values()))['dev'] = self.a.stat().st_dev + 1
+        with mock.patch.object(tokens, '_scan', wraps=tokens._scan) as scan:
+            self.assertEqual(self.count(), [[23, 'small', 10, 2, 5, 0]])
+            scan.assert_not_called()
         with self.a.open('a') as f:
             f.write(claude(3))
         self.assertEqual(self.count(), [[23, 'small', 10, 3, 5, 0]])

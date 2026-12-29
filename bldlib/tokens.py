@@ -313,9 +313,9 @@ def read(state, places, now, stop):
     for _, path, tool, info in sorted(found, key=lambda row: -row[0]):
         key = _hash(path)
         cursor = previous.get(key)
-        if (not cursor or cursor['dev'] != info.st_dev or cursor['ino'] != info.st_ino
-                or info.st_size < cursor['size']):
-            cursor = dict(dev=info.st_dev, ino=info.st_ino, pos=0, skipped=0)
+        if not cursor or cursor['ino'] != info.st_ino or info.st_size < cursor['size']:
+            cursor = dict(ino=info.st_ino, pos=0, skipped=0)
+        cursor.pop('dev', None)  # Older cursors kept the drive number, which can change at startup.
         files[key] = cursor
         cursor['size'] = info.st_size
         total += info.st_size

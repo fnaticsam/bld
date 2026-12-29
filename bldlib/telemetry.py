@@ -118,7 +118,8 @@ def _identity(fd):
 
 
 def _ours(log, fd):
-    return log.get('telemetry', {}).get('folder') == _identity(fd)
+    number = log.get('telemetry', {}).get('folder')
+    return type(number) is int and number > 0 and number == _identity(fd)
 
 
 def begin(log, note):
