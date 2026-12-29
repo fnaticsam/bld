@@ -49,9 +49,9 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 - `rows(db, before=None, limit=200) -> list[dict]` for `messages --json`; `health(db) -> list[dict]` with `{'part', 'state': 'working|off|broken', 'text', 'fix'}`.
 - hook steps `on_start`, `on_prompt`, `on_tool`, `wait`. The trial showed: a hook with `asyncRewake` that exits with 2 wakes an idle session from a plugin, the wake runs the prompt hook, and that hook brings the text. So the waiter's notice is fixed and holds no message text.
 
-`labels`: `finished(row, lane_name, asked=None) -> str`: header and label by `sender`, every line quoted, hidden characters shown as marks. `LIMIT = 9900` UTF-16 units for hook output and ordinary messages. A longer owner answer stays queued for `bld read`, with a notice in the hook.
+`labels`: `finished(row, lane_name, asked=None) -> str`: header and label by `sender`, every line quoted, hidden characters shown as marks. `LIMIT = 9900` UTF-16 units for hook output and ordinary messages. An owner answer over that limit stays queued for `bld read`. The hook gives a notice and can deliver later messages.
 
-`questions`: `cards(db) -> list`, `answer(db, item_id, revision, key, choices, words, actor) -> dict`, `open_items(db, session) -> list`. An answer is stored once and goes to the session that asked as an `owner_answer` message.
+`questions`: `cards(db) -> list`, `answer(db, item_id, revision, key, choices, words, actor) -> dict`, `open_items(db, session) -> list`. An answer is stored once and goes to the session that asked as an `owner_answer` message. bld accepts up to 8,000 characters per comment and 16 KiB of UTF-8 across the comments, with a limit of 65,536 UTF-16 units for the rendered message. The window counts the whole answer, including its questions, chosen labels and comments, against its 16 KiB limit, so it stops before bld does.
 
 `owner`: `tell(db, session, text, actor, key, source=None, note=None) -> dict`.
 `caller`: `allowed() -> bool`: whether this call comes from bld's own window server, started by bld's own service. Asked before anything that stores an owner's words.

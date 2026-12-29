@@ -17,7 +17,7 @@ ALLOW = ('Bash(bld send:*)', 'Bash(bld read)', 'Bash(bld reply:*)', 'Bash(bld as
 RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'plugins', 'claude', 'rules.md')
 NOTICE = ('bld notice: a message for this lane has arrived. This notice is not from the owner. The message stands beside it '
           'with its sender. If you see none, run: bld read')
-LONG_NOTICE = 'bld notice: a long answer is waiting for this lane. Run: bld read'
+LONG_NOTICE = 'bld notice: an earlier answer from the owner is waiting. Read it first with: bld read'
 MOST, WITHIN = 12, 600
 UNDELIVERED, NO_TURN = 600, 1800
 SETTLE = 10  # Seconds in which a lane that was just woken, or just stopped, may be without a waiter.
@@ -174,18 +174,32 @@ def take(db, session, route):
         if not db.execute("SELECT 1 FROM sessions WHERE id = ? AND pid = ? AND started = ? AND state != 'ended'",
                           (session['id'], session['pid'], session['started'])).fetchone():
             return None
-        text = ''
+        text, notice = '', ''
         for row in _unread(db, session['lane'], session['id']):
-            longer = text + ('\n\n' if text else '') + finished(db, row)
-            if labels.size(longer) > labels.LIMIT:
+            message = finished(db, row)
+            answer = row['sender'] == 'owner_answer'
+            units = labels.size(message)
+            if route == 'hook' and answer and units > labels.LIMIT:
+                notice = LONG_NOTICE
+                if text and labels.size(notice + '\n\n' + text) > labels.LIMIT:
+                    notice = ''
+                    break
+                continue
+            longer = text + ('\n\n' if text else '') + message
+            with_notice = labels.size(notice + '\n\n') if notice else 0
+            if labels.size(longer) + with_notice > labels.LIMIT:
                 if text:
                     break
-                if route == 'hook' and labels.size(longer) > labels.LIMIT + 100:  # An old message is up to 100 longer than `save` measured, and still fits.
-                    return LONG_NOTICE
+                # The date and age can add up to 100 units to an old ordinary message.
+                if route == 'hook' and units > labels.LIMIT + 100:
+                    return notice or NOTICE
+                notice = ''
             text = longer
             db.execute("UPDATE messages SET state = 'unknown', route = ?, reason = 'cut_off', woken = ? WHERE id = ?", (route, time.time(), row['id']))
             _handed.append(row['id'])
-    return text or None
+            if route == 'hook' and units > labels.LIMIT:
+                break
+    return '\n\n'.join(filter(None, (notice, text))) or None
 
 
 def arrived():

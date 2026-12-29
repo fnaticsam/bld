@@ -5,6 +5,23 @@ from bldlib import check, setup
 
 
 class DeviceList(unittest.TestCase):
+    def test_malformed_address_keeps_a_saved_device_visible_and_selected(self):
+        address = '100.64.0.2'
+        status = {'Peer': {'phone': {'HostName': 'phone', 'TailscaleIPs': ['invalid\nforged row']}}}
+        old = {'devices': [address], 'projects': [], 'agents': [], 'allow': True, 'skills': False}
+        output = io.StringIO()
+        with mock.patch.object(check, 'tailscale', return_value=status), mock.patch.object(setup, '_let_in_now', return_value=old['devices']):
+            finder = setup.Finder(old, {})
+            with contextlib.redirect_stdout(output):
+                setup._list('Devices', check.own_devices(status))
+            self.assertNotIn('forged row', output.getvalue())
+            self.assertIn('did not understand', finder.devices()[0]['name'])
+            old['devices'].append('fd7a::2')
+            status['Peer']['phone']['TailscaleIPs'] = old['devices'][:]
+            finder.devices()
+            status['Peer']['phone']['TailscaleIPs'][1] = 'invalid\nforged row'
+            self.assertEqual(([one['id'] for one in finder.devices()], finder.both(finder.saved())['devices']), (old['devices'], old['devices']))
+
     def test_phone_add_lists_phones_first_and_reads_the_number_shown(self):
         systems = ('macOS', 'iOS', 'android', 'windows', 'linux', 'unknown\nOS', None)
         peers = {str(n): {'UserID': 1, 'HostName': f'device-{n}', 'TailscaleIPs': [f'100.64.0.{n}'],

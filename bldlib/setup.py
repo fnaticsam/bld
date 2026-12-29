@@ -368,8 +368,13 @@ def _read_login(text):
 
 def _list(text, known):
     print('\n' + text)
-    for number, (name, places) in enumerate(known, 1):
-        print(f'  {number}  {name}  {", ".join(places)}')
+    number = 0
+    for name, places in known:
+        if places:
+            number += 1
+            print(f'  {number}  {name}  {", ".join(places)}')
+        else:
+            print(f'     {name}')
 
 
 def _device_order(devices, known):
@@ -444,8 +449,10 @@ class Finder:
         self.pairs, self.named = {}, {}  # The rows that Tailscale does not name now, with their addresses; what it named once in this setup.
         self.first, self.chosen, self.kept, self.gone, self.unsure = {}, None, None, [], ''  # Each device's address on the page; the devices with which the person went on; those at the last no, only for the words; the addresses that this run took off.
 
-    def still_listed(self):  # One that was taken off does not come back by itself, also when that broke off before the saved answers.
+    def still_listed(self, malformed=False):  # One that was taken off does not come back by itself, also when that broke off before the saved answers.
         listed = _let_in_now()
+        if malformed and listed is not None:
+            return listed
         return self._whole([one for one in self.old.get('devices', []) if listed is None or check.plain(one) in listed], listed)
 
     def off(self, chosen):  # The old addresses that the person did not choose again, and what else the window lets in of the same devices.
@@ -522,9 +529,11 @@ class Finder:
             return None
         projects = [one['folder'] for one in self.old['projects'] if os.path.isdir(one['folder'])]
         self.listed.update(map(os.path.realpath, projects))
-        self._unseen([one['addresses'] for one in check.my_devices(check.tailscale('status', '--json')) if one['addresses']])
+        reported = check.my_devices(check.tailscale('status', '--json'))
+        malformed = any(one['malformed'] for one in reported)
+        self._unseen([one['addresses'] for one in reported if one['addresses']], self.still_listed(malformed))
         return {'projects': projects, 'agents': self.old['agents'],
-                'devices': list(dict.fromkeys(self.first.get(one, one) for one in map(check.plain, self.still_listed()))), 'allow': self.old['allow'], 'skills': self.old['skills'],
+                'devices': list(dict.fromkeys(self.first.get(one, one) for one in map(check.plain, self.still_listed(malformed)))), 'allow': self.old['allow'], 'skills': self.old['skills'],
                 'fleet': self.old.get('fleet', [])}
 
     def tailscale(self):
@@ -552,27 +561,35 @@ class Finder:
 
     def devices(self):
         """The owner's devices, then the saved ones that Tailscale does not show now."""
-        mine = [one for one in check.my_devices(check.tailscale('status', '--json')) if one['addresses']]
-        self.pairs = self._unseen([one['addresses'] for one in mine])
-        return [{'id': one['addresses'][0], 'name': _line(one['name']), 'system': _line(one['system'])} for one in mine] + [
-            {'id': id_, 'name': ' and '.join(some), 'system': ''} for id_, some in self.pairs.items()]
+        reported = check.my_devices(check.tailscale('status', '--json'))
+        mine = [one for one in reported if one['addresses']]
+        warning = f' ({check.ADDRESS_UNKNOWN})'
+        malformed = any(one['malformed'] for one in reported)
+        self.pairs = self._unseen([one['addresses'] for one in mine], self.still_listed(malformed))
+        return [{'id': one['addresses'][0], 'name': _line(one['name']) + (warning if one['malformed'] else ''),
+                 'system': _line(one['system'])} for one in mine] + [
+            {'id': id_, 'name': ' and '.join(some) + (warning if malformed else ''),
+             'system': ''} for id_, some in self.pairs.items()]
 
-    def _unseen(self, mine):
+    def _unseen(self, mine, listed):
         """{id: addresses} of each saved device that is not among these. What Tailscale named once in this setup goes by that, also when it is silent now.
         For the others the order tells: bld saves the IPv4 of a device and right after it the IPv6, as Tailscale gives them."""
-        self.named.update({address: some[0] for some in mine for address in some})
-        pairs, before, shown, still = {}, None, {address for some in mine for address in some}, set(map(check.plain, self.still_listed()))
-        for one in map(check.plain, self.old.get('devices', [])):
+        visible = {address: some[0] for some in mine for address in some}
+        self.named.update(visible)
+        saved = list(dict.fromkeys(map(check.plain, [*self.old.get('devices', []), *listed])))
+        pairs, before, still = {}, None, set(map(check.plain, listed))
+        for one in saved:
             if one in self.named:
                 before = None  # Its neighbours do not belong together.
-                if one not in shown:
-                    pairs.setdefault(self.named[one], []).append(one)
+                if one not in visible:
+                    id_ = self.named[one]
+                    pairs.setdefault(one if id_ in visible else id_, []).append(one)
             elif before and ':' in one and (one in still) == (before in still):  # One that was taken off does not come back with the other.
                 pairs[before].append(one)
                 before = None
             else:
                 pairs[one], before = [one], None if ':' in one else one
-        self.first = {**{address: id_ for id_, some in pairs.items() for address in some}, **self.named}
+        self.first = {**self.named, **{address: id_ for id_, some in pairs.items() for address in some}}
         return pairs
 
     def both(self, given):
@@ -647,8 +664,10 @@ def _listed(given, known, old):
 
 def _devices(given, old, status):
     """All addresses of the devices that the page named by their first one."""
-    known = {one['addresses'][0]: one['addresses'] for one in check.my_devices(status) if one['addresses']}
-    _listed(given, known, old)
+    reported = check.my_devices(status)
+    known = {one['addresses'][0]: one['addresses'] for one in reported if one['addresses']}
+    held = _let_in_now() if any(one['malformed'] for one in reported) else None
+    _listed(given, [*known, *(held or ())], old)
     return [address for one in given for address in known.get(one, [one])]
 
 
@@ -661,7 +680,7 @@ def opens_bld(name, devices, status, more=(), empty=False):
     there = {name.lower(), check.plain(goes), *map(check.plain, more)} if goes else {name.lower(), *map(check.plain, more)}
     sure = {goes, check.plain(goes or ''), *map(check.plain, more)}  # The same name alone can be another computer than the one ssh reaches.
     for one in (status.get('Peer') or {}).values():
-        addresses, long = set(map(check.plain, one.get('TailscaleIPs') or [])), str(one.get('DNSName') or one.get('HostName')).lower().rstrip('.')
+        addresses, long = set(check.device_addresses(one)[0]), str(one.get('DNSName') or one.get('HostName')).lower().rstrip('.')
         if there & {*addresses, long, long.split('.')[0]}:
             if addresses & devices:
                 return sorted(addresses & devices)
@@ -818,12 +837,19 @@ class TerminalWay:
             taken.add(ports[folder])
         owner = _ask('Your Tailscale login, the same account as on your phone', old.get('owner') or check.login(status) or '', _read_login)
         known = check.own_devices(status)
+        malformed = any(check.ADDRESS_UNKNOWN in name for name, _ in known)
+        still = finder.still_listed(malformed)
+        if malformed:
+            reported = {address for _, addresses in known for address in addresses}
+            known += [(f'Still let in. {check.ADDRESS_UNKNOWN}.', [address])
+                      for address in still if address not in reported]
         _list('Tailscale does not name this computer yet, so bld can take no new device now. Press Enter to go on without one. Add your phone later with: bld phone add' if not check.own(status) else
               'Which of your devices may open bld? Choose your own phone and laptop, never a computer that runs agents.' if known else
               'Which of your devices may open bld? Tailscale shows no other device of yours yet. Your phone can come later: docs/start.md, step 4.', known)
+        known = [(name, addresses) for name, addresses in known if addresses]
         finder.first = {address: addresses[0] for _, addresses in known for address in addresses}
         print(unread(old), end='\n' * bool(unread(old)))
-        suggested = [] if unread(old) else _device_order(finder.still_listed(), known)
+        suggested = [] if unread(old) else _device_order(still, known)
         devices = _ask('Their numbers or Tailscale addresses, with commas between them. Write - to choose none now', ', '.join(suggested) or '-',
                        _read_devices(known, old, status))
         allow = ('claude' in agents or _joined()) and _may_use_bld(old)
@@ -891,7 +917,13 @@ def allow_phone(prove, held):
     print('If your phone is missing, open Tailscale on it, sign in with the same account, and run bld phone add again.')
     own = check.own_devices(status) if answers else []
     allowed = set(map(check.plain, listed or ()))
-    known = [(name, addresses) for name, addresses in own if not set(addresses) <= allowed]
+    known = [(name, addresses) for name, addresses in own if addresses and not set(addresses) <= allowed]
+    for name, addresses in own:
+        if check.ADDRESS_UNKNOWN in name and set(addresses) <= allowed:
+            print(f'  {name}')
+    if any(check.ADDRESS_UNKNOWN in name for name, _ in own):
+        for address in sorted(allowed - {address for _, addresses in own for address in addresses}):
+            print(f'  {address}  Still let in. {check.ADDRESS_UNKNOWN}.')
     if not known:
         return False
 
@@ -1245,10 +1277,13 @@ def _rows(plan, dropped, inside, log):
 
 
 def _choices(answers, count):
-    names = {address: one['name'] for one in check.my_devices(check.tailscale('status', '--json')) for address in one['addresses']}
+    reported = check.my_devices(check.tailscale('status', '--json'))
+    warning = f' ({check.ADDRESS_UNKNOWN})'
+    names = {address: one['name'] + (warning if one['malformed'] else '') for one in reported for address in one['addresses']}
+    unnamed = 'a device that Tailscale does not show now' + (warning if any(one['malformed'] for one in reported) else '')
     devices = {}
     for address in answers['devices']:
-        devices.setdefault(names.get(address, 'a device that Tailscale does not show now'), []).append(address)
+        devices.setdefault(names.get(address, unnamed), []).append(address)
     extras = ['Claude Code may use six commands of bld without asking'] * bool(answers['allow']) + ['three starter skills'] * bool(answers['skills'])
     return [_line(f'{name if number == 0 else "":10} {one}') for name, ones in (
         ('Projects', [one['folder'] for one in answers['projects']]),

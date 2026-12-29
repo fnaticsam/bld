@@ -128,11 +128,23 @@ def plain(address):
     return str(_address(address) or address)
 
 
+def device_addresses(device):
+    """The valid, unscoped addresses Tailscale reported and whether any were malformed."""
+    reported = device.get('TailscaleIPs')
+    if not isinstance(reported, list):
+        return [], reported is not None
+    addresses = [str(address) for text in reported
+                 if isinstance(text, str) and '%' not in text and (address := _address(text)) is not None]
+    return addresses, len(addresses) != len(reported)
+
+
+ADDRESS_UNKNOWN = 'Tailscale gave an address bld did not understand'
+
+
 def own(status):
     """This computer's own addresses, or nothing. Without them nobody can tell whether a device is this computer, also when Tailscale answers otherwise."""
     me = status.get('Self')
-    named = me.get('TailscaleIPs') if isinstance(me, dict) else None
-    return {plain(one) for one in named if _address(one)} if isinstance(named, list) else set()
+    return set(device_addresses(me)[0]) if isinstance(me, dict) else set()
 
 
 def here(devices, status):
@@ -144,7 +156,7 @@ def here(devices, status):
 def whole(devices, status):
     """These addresses with all others of the same devices, whoever owns them."""
     given = set(map(plain, devices))
-    return given.union(*(there for one in (status.get('Peer') or {}).values() if given & (there := set(map(plain, one.get('TailscaleIPs') or [])))))
+    return given.union(*(there for one in (status.get('Peer') or {}).values() if given & (there := set(device_addresses(one)[0]))))
 
 
 def login(status):
@@ -156,8 +168,14 @@ def login(status):
 def my_devices(status):
     """The owner's other devices as [{'name', 'system', 'addresses'}]. Never this computer: every agent here has its address."""
     me = (status.get('Self') or {}).get('UserID')
-    return [{'name': one.get('DNSName', '').split('.')[0] or str(one.get('HostName')), 'system': str(one.get('OS')), 'addresses': list(map(plain, one.get('TailscaleIPs') or []))}
-            for one in (status.get('Peer') or {}).values() if one.get('UserID') == me and not one.get('Tags')]
+    devices = []
+    for one in (status.get('Peer') or {}).values():
+        if one.get('UserID') != me or one.get('Tags'):
+            continue
+        addresses, malformed = device_addresses(one)
+        name = one.get('DNSName', '').split('.')[0] or str(one.get('HostName'))
+        devices.append({'name': name, 'system': str(one.get('OS')), 'addresses': addresses, 'malformed': malformed})
+    return devices
 
 
 def own_devices(status):
@@ -167,6 +185,8 @@ def own_devices(status):
     for one in sorted(my_devices(status), key=lambda one: one['system'].lower() not in ('ios', 'android')):
         system = systems.get(one['system'].lower())  # Text from Tailscale, so only the kinds known here are shown.
         name = f'{one["name"]} ({system or "kind unknown"})'
+        if one['malformed']:
+            name += f' ({ADDRESS_UNKNOWN})'
         devices.append((' '.join(store.shown(name).split()), one['addresses']))
     return devices
 

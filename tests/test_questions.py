@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 import tests  # The guard, before all of bld.
-from bldlib import computers, far, heard, lanes, messages, phone, questions, seal, setup, store
+from bldlib import computers, far, heard, labels, lanes, messages, phone, questions, seal, setup, store
 
 KEYS = ['11111111-1111-4111-8111-11111111111%d' % at for at in range(2)]
 BODY = ('{"context":"","approval":null,"questions":[{"question":"Now?","multiSelect":false,"options":['
@@ -32,9 +32,24 @@ class Answers(unittest.TestCase):
             self.assertEqual(far._key(seal.opened(b'key', seal.make(b'key', 'answer', ['answer'], given, time.time()))), KEYS[0])
             self.assertEqual([one['other'] for one in heard.answered('fixture', {'answered': questions.answered(db)})[0]['answers']], words)
             session = {'id': 'S', 'lane': 'L', 'pid': 7, 'started': 'start'}
-            self.assertIn('bld read', messages.take(db, session, 'hook'))
-            text = messages.take(db, session, 'read') + '\n'
+            first, second = 'first ' * 900, 'second ' * 900
+            with store.write(db):
+                for ordinary in (first, second):
+                    messages.save(db, 'owner', ordinary, 'L', 'S')
+            for expected in (first, second, ''):
+                delivered = messages.take(db, session, 'hook')
+                messages.arrived()
+                self.assertEqual(delivered.count(messages.LONG_NOTICE), 1)
+                self.assertLessEqual(labels.size(delivered), labels.LIMIT)
+                self.assertEqual(delivered.partition('\n> ')[2], expected)
+            output = io.StringIO()
+            with mock.patch.object(messages, '_caller', return_value=session), mock.patch.object(sys, 'stdout', output):
+                messages.command_read([])
+                messages.command_read([])
+            text = output.getvalue()
             self.assertTrue(all(word + '\n' in text for word in words))
+            self.assertEqual(text.count(words[-1]), 1)
+            self.assertTrue(text.endswith('No message is waiting.\n'))
 
     def test_what_bld_cannot_tell_about_who_asks_is_a_no(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=os.path.join(home, 'bld')), store.notebook() as db:
