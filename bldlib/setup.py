@@ -2490,6 +2490,7 @@ def _undo(held, alone=False):
     if 'computers' not in made:  # An undo that did not finish has deleted that folder. It left their names here.
         others = sorted({*others, *log.get('others', [])})
     print(f'It removes the program and its settings from {_in_home()}.' if only_joined else f'It stops the window and removes the program and its settings from {_in_home()}. It leaves the folders window and project there, and names them at the end.')
+    print('Start no lane while undo runs. A lane that starts at that moment can end without warning, and lose what it has not saved.')
     if _joined():
         print('The computer whose window shows the lanes of this one is no longer let in.')
     if others:
@@ -2680,9 +2681,10 @@ def _undo(held, alone=False):
             return _unfinished(failed, notes + left)
     rest = set(os.listdir(_in_home()))
     stay = [_in_home(name) for name in STAY if name in rest & set(made)]
-    if stay:
-        left.append(f'bld leaves {" and ".join(map(_line, stay))} ({_size(*stay)}): a Pi Durable agent may still run from there, or have work there. '
-                    f'When you need neither, delete them with: rm -rf {" ".join(map(shlex.quote, stay))}')
+    for path in stay:
+        left.append(f'bld leaves {_line(path)} ({_size(path)}). ' + (
+            'Look inside first, it can hold work of yours. If you need nothing there, delete it with: ' if path == _in_home('project') else
+            'A Pi Durable agent may still run from there. When none does, delete it with: ') + f'rm -rf {shlex.quote(path)}')
     kept = set() if notebook else {name for name in rest & set(KEEPS) if name in made and _is(name)}
     others_own = sorted(one for one in rest - kept if _in_home(one) not in stay and not any(_in_home(one) in note for note in notes))  # A backup that could only be kept here is named there.
     if others_own:

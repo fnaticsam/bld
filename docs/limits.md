@@ -3,7 +3,7 @@
 ## Setup and removal
 
 - **Files.** The program uses Python’s standard library. It stores its code and data in `~/.bld` by default. Setup shows each file it changes elsewhere and backs up existing files.
-- **Undo.** Run `bld undo` in your own terminal. It restores unchanged files byte for byte. If you edited settings after setup, it removes only what bld added. The window's files stay in `~/.bld` until you delete them. If you edited a whole file that bld created, [check what undo leaves in place](help.md#setup-and-undo).
+- **Undo.** Run `bld undo` in your own terminal. It restores unchanged files byte for byte. If you edited settings after setup, it removes only what bld added. The window’s files stay in `~/.bld` until you delete them. Start no lane while undo runs. A lane that starts at that moment can end without warning, and lose what it has not saved. If you edited a whole file that bld created, [check what undo leaves in place](help.md#setup-and-undo).
 - **Sessions.** Undo ends sessions in bld’s terminals. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
 - **Agent access.** An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
 
@@ -17,10 +17,11 @@
 ## Agents and messages
 
 - **Identity.** bld never types into a terminal or presents a message from one agent to another as yours. Messages identify the sender and wake an idle agent.
-- **Local programs.** Any program running as your user can change bld and the files of its window. bld checks which version is installed, not whether a file in it was changed. Anyone who can write to bld’s database as your user can also record an answer there. bld does not protect you from that.
+- **Local programs.** Any program running as your user can change bld and the files of its window. bld checks only the saved commit of the window, so it does not notice when another program has changed the window’s files. Anyone who can write to bld’s database as your user can also record an answer there. bld does not protect you from that.
 - **Claude Code settings.** A session using a different `CLAUDE_CONFIG_DIR` from the one used during setup gets no lane.
 - **Unusual program names.** bld relies only on its session records to identify Pi Durable agents running under an unusual name. The same applies to Claude Code if its executable is named something other than `claude` and sits outside all its usual folders. If the database is missing or damaged, bld mistakes those agents for you.
 - **Missing history.** If you move the database away or restore an older copy, bld loses track of previous sends. Check the chat before resending. Restoring an older copy can deliver a message between agents twice.
+- **Your own `ULTIMATE_USER_HOME`.** bld supports it only in part. It looks for running Pi Durable agents only in the default place, and a lane that an agent starts does not get your setting.
 - **Pi Durable extensions.** Anyone who can write to `.ultimate/extensions` in a trusted Pi Durable project can speak as that project’s lane. That access never lets them speak as you.
 
 ## How far it is tested

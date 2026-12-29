@@ -112,6 +112,18 @@ One window can also show the Claude Code lanes of your other computers, over the
 
 In bld's folder, run `git pull` and then `./bld setup`. It offers your old answers again. Your lanes keep running, except one that was started from inside the window: it ends when the window restarts, and setup names it and asks you first. The address on your phone stays the same. The first page after an update can take some seconds.
 
+The files of earlier versions stay in `~/.bld/window`, one folder of about 650 MB for each, because a Pi Durable agent may still run from one. The folder that the window uses now has the name this shows:
+
+```sh
+grep '"commit"' ~/.bld/settings.json
+```
+
+This shows every agent that runs from one of them, with the folder in its line. You can delete an older folder that no line names:
+
+```sh
+ps -Aww -o pid=,command= | grep '[.]bld/window'
+```
+
 ## Taking it away
 
-`bld undo` puts back every file that setup changed (from settings that you changed since, it takes only what bld had added, and keeps a copy) and removes the window's service. It leaves `~/.bld/window` and `~/.bld/project` in place, about 1 GB, because a Pi Durable agent may still run from the one or have work in the other. When you need neither, delete them with the line it shows. It ends the lanes that run in bld's terminals, after it has named them; go on with a Claude Code session with `claude --resume` in its folder. Your agents' chats and logins stay. It asks before it deletes the notebook with your messages and questions and the window's own chats, and it names everything that it leaves. It deletes only what setup noted as made by bld.
+`bld undo` puts back every file that setup changed (from settings that you changed since, it takes only what bld had added, and keeps a copy) and removes the window's service. It leaves `~/.bld/window` and `~/.bld/project` in place, because a Pi Durable agent may still run from the first and the second can hold work of yours. It shows the size of each and the line that deletes it. It ends the lanes that run in bld's terminals, after it has named them; go on with a Claude Code session with `claude --resume` in its folder. Your agents' chats and logins stay. It asks before it deletes the notebook with your messages and questions and the window's own chats, and it names everything that it leaves. It deletes only what setup noted as made by bld.
