@@ -1,0 +1,53 @@
+import contextlib, io, os, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+import bldlib
+from bldlib import changes, check, lanes, services, setup, store, telemetry
+
+
+class Telemetry(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.home = self.root / 'bld'
+        stack.enter_context(mock.patch.dict(os.environ, {'HOME': str(self.root), 'BLD_HOME': str(self.home)}, clear=True))
+        stack.enter_context(mock.patch.object(os, 'confstr', return_value=str(self.root)))
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        self.run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=''))
+        stack.enter_context(mock.patch.multiple(services, MAC=False, run=self.run, served=lambda *_: {}, program=lambda _: None))
+        stack.enter_context(mock.patch.multiple(check, tailscale=lambda *_: {}, run=self.run))
+        stack.enter_context(mock.patch.multiple(lanes, inside=lambda: False, ending=lambda *_: {}))
+        stack.enter_context(mock.patch.multiple(setup.phone, _typed_by_a_person=lambda: True))
+        self.yes = stack.enter_context(mock.patch.object(setup, '_yes', return_value=True))
+        self.counter = stack.enter_context(mock.patch.object(bldlib, 'counter', create=True))
+        self.home.mkdir(mode=0o700)
+        self.window = self.home / 'project/.ultimate/settings.json'
+        self.window.parent.mkdir(parents=True)
+        self.window.write_text('{"cockpit": {"places":[]}, "extensions":{"enable":["tailscale"]}}')
+        self.folder = self.home / 'telemetry'
+        self.chat = self.root / 'chats'
+        self.chat.mkdir()
+        (self.chat / 'one').write_text('made up')
+        changes.remember({**changes.journal(), 'made': ['settings.json', 'setup.json', 'project']})
+        setup._write_answers(dict(projects=[], devices=[], agents=[], allow=False, skills=True, port=4770))
+
+    def test_on_then_off(self):
+        before = self.window.read_bytes()
+        with mock.patch.object(setup.phone, '_typed_by_a_person', return_value=False), self.assertRaises(store.Refused):
+            telemetry.command_telemetry(['on'])
+        telemetry.command_telemetry(['on'])
+        telemetry.command_telemetry(['off'])
+        telemetry.command_telemetry(['count'])
+        self.counter.count.assert_not_called()
+        self.assertFalse(self.folder.exists() or setup._answers()['telemetry'] or changes.journal()['paths'])
+        self.assertEqual(self.window.read_bytes(), before)
+
+    def test_no_link(self):
+        telemetry.command_telemetry(['on'])
+        self.folder.rename(self.home / 'away')
+        self.folder.symlink_to(self.chat)
+        with self.assertRaisesRegex(store.Refused, 'link'):
+            telemetry.command_telemetry(['off'])
+        self.assertEqual(list(self.chat.iterdir()), [self.chat / 'one'])

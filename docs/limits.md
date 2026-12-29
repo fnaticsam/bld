@@ -7,6 +7,14 @@
 - **Sessions.** Undo ends sessions in bld’s terminals. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
 - **Agent access.** An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
 
+## Telemetry
+
+Telemetry is off unless you choose it. It reads local agent chats and project folders to count tokens, lines of code and finished changes. It does not count work on other computers, in the cloud or on the web. A computer that only joined another one has no Telemetry.
+
+It keeps token numbers per hour, and a one-way hash of each call, for 8 days. It keeps lines and changes, and the ids of the commits they come from, for 35 days. It also keeps project names, times and positions in files so it can continue counting. It saves no chat text and no commit titles. Nothing is sent away, also not to us. Every device you let into the window can see the counts and project names.
+
+An agent can fake the numbers. Lines of code say nothing about quality. Run `bld telemetry off` to remove the counts and leave the chats alone.
+
 ## Devices and computers
 
 - **Device list.** Only admit devices you control on your Tailscale network. Never admit a computer running agents. A program there could act as you.
@@ -46,6 +54,7 @@ Run setup, service commands and undo in your own terminal. Replace `NAME` with t
 | Open a session | `bld open NAME` |
 | List sessions | `bld lanes` |
 | Allow or stop Claude Code answers | `bld answers on` or `bld answers off` |
+| Check, start or stop Telemetry | `bld telemetry`, `bld telemetry on` or `bld telemetry off` |
 | Manage devices | `bld phone add`, `bld phone list`, `bld phone remove NAME` |
 | Start or stop the window | `bld service start` or `bld service stop` |
 | List linked computers | `bld computers` |

@@ -55,7 +55,7 @@ REFUSALS = {
     'terminal_busy': (409, 'Your terminal is busy, or waits for your answer. Look there, then try again.'),
     'not_now': (409, 'That does not go here. Reload the page.'),
     'too_late': (409, 'You agreed already, so the changes are being made. To take them back later, run: bld undo')}
-NEW = {'projects': [], 'agents': ['claude', 'ultimate'], 'fleet': [], 'devices': [], 'allow': True, 'skills': True}
+NEW = {'projects': [], 'agents': ['claude', 'ultimate'], 'fleet': [], 'devices': [], 'allow': True, 'skills': True, 'telemetry': False}
 JOBS = 'fetch', 'agents', 'start', 'address'
 COMMAND = re.compile(r"(sudo|(\./)?bld|brew|curl|npm|git|eval|claude|tailscale|'?/[^ ]+) (?!.*[,.:] )")  # And no sentence.
 
@@ -138,8 +138,10 @@ def _click(body):
         return {'do', 'rev', *CLICKS[do][1]} if isinstance(do, str) and do in CLICKS else ()
     given = _read(body, names)
     answers = given.get('answers', NEW)
+    if isinstance(answers, dict) and 'telemetry' not in answers:
+        answers['telemetry'] = False
     if not (type(given['rev']) is int and all(_plain(given.get(name, '')) for name in ('screen', 'path', 'plan', 'computer'))
-            and isinstance(answers, dict) and set(answers) == set(NEW) and all(type(answers[name]) is bool for name in ('allow', 'skills'))
+            and isinstance(answers, dict) and set(answers) == set(NEW) and all(type(answers[name]) is bool for name in ('allow', 'skills', 'telemetry'))
             and all(isinstance(answers[name], list) and all(map(_plain, answers[name])) for name in ('projects', 'agents', 'devices'))
             and isinstance(answers['fleet'], list) and all(isinstance(one, dict) and set(one) == {'id', 'ssh'} and all(map(_plain, one.values())) for one in answers['fleet'])):
         raise _refuse('invalid')

@@ -1,4 +1,4 @@
-"""The services that keep bld running: one systemd user service on Linux, two launchd jobs in the login session on a Mac."""
+"""The services that keep bld running: systemd user units on Linux, launchd jobs in the login session on a Mac."""
 import contextlib
 import hashlib
 import http.client
@@ -19,6 +19,7 @@ from bldlib import caller, lanes, procs, store
 
 MAC = sys.platform == 'darwin'
 UNIT = 'bld.service'
+COUNTER, TIMER, TELEMETRY = 'bld-telemetry.service', 'bld-telemetry.timer', 'fan.bld.telemetry'
 WAIT = 60
 REPLY = 5  # Seconds that the window has for each answer.
 ASK = '/api/bld-asks'  # No window has this path, so asking changes nothing. Its two answers to a program on this computer:
@@ -162,6 +163,67 @@ def files(node, release, project, projects):
 def _agent(label, arguments, keep, **more):
     text = plistlib.dumps({'Label': label, 'ProgramArguments': arguments, 'RunAtLoad': True, 'KeepAlive': keep, 'LimitLoadToSessionType': 'Aqua', 'ProcessType': 'Interactive', **more})
     return {_home('Library/LaunchAgents', label + '.plist'): text.decode()}
+
+
+def telemetry_job(path):
+    return os.path.basename(path) in (COUNTER, TIMER, TELEMETRY + '.plist')
+
+
+def telemetry_files(projects):
+    small = _environment(projects)
+    for name in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+        if os.environ.get(name):
+            small[name] = os.path.abspath(os.environ[name])
+    command = ['/usr/bin/env', '-i', *(f'{name}={value}' for name, value in small.items()),
+               sys.executable, '-IS', os.path.join(small['BLD_HOME'], 'program/bld'), 'telemetry', 'count']
+    if not all(one.isprintable() for one in command):
+        raise store.Refused('unsafe_path', 'A folder name for Telemetry holds a hidden character. Rename that folder.')
+    if MAC:
+        return _agent(TELEMETRY, command, False, StartInterval=300, Nice=15, ProcessType='Background',
+                      StandardOutPath='/dev/null', StandardErrorPath='/dev/null', HardResourceLimits={'Core': 0})
+    folder = os.path.join(os.environ.get('XDG_CONFIG_HOME') or _home('.config'), 'systemd/user')
+    return {
+        os.path.join(folder, COUNTER): '\n'.join([
+            '[Unit]', 'Description=bld Telemetry', '', '[Service]', 'Type=oneshot', 'Nice=15', 'TimeoutStartSec=120',
+            'NoNewPrivileges=yes', 'RestrictAddressFamilies=AF_UNIX', 'LimitCORE=0', 'StandardOutput=null', 'StandardError=null',
+            'UnsetEnvironment=' + ' '.join(LOADERS), 'ExecStart=' + ' '.join(_quoted(one, dollar=True) for one in command), '']),
+        os.path.join(folder, TIMER): '\n'.join([
+            '# ' + small['BLD_HOME'] + '/', '[Unit]', 'Description=Count for bld Telemetry every five minutes', '', '[Timer]', 'OnStartupSec=1s', 'OnUnitActiveSec=5min',
+            'AccuracySec=10s', '', '[Install]', 'WantedBy=timers.target', ''])}
+
+
+def start_telemetry():
+    fix = 'Telemetry did not start. Run: bld telemetry on'
+    if MAC:
+        if not screen():
+            raise store.Refused('service', f'Telemetry {BY_ITSELF}')
+        stop_telemetry()
+        # A bootout can return before launchd has released the label.
+        until = time.monotonic() + 5
+        while True:
+            done = run('launchctl', 'bootstrap', f'gui/{os.getuid()}', _home('Library/LaunchAgents', TELEMETRY + '.plist'))
+            if not done.returncode or time.monotonic() >= until:
+                return _need(done, fix)
+            time.sleep(0.25)
+    else:
+        for step in (['daemon-reload'], ['enable', TIMER], ['restart', TIMER]):
+            _need(_systemd(*step), fix)
+
+
+def stop_telemetry(disable=False):
+    fix = 'Telemetry did not stop. Run again: bld telemetry off'
+    if MAC:
+        seen = run('launchctl', 'print', _job(TELEMETRY))
+        if seen.returncode not in NO_JOB:
+            _need(seen, fix)
+            _need(run('launchctl', 'bootout', _job(TELEMETRY)), fix)
+        return
+    for unit in (TIMER, COUNTER):
+        done = _systemd('stop', unit)
+        if done.returncode and _systemd('is-active', unit).stdout.strip() not in ('inactive', 'unknown', 'failed'):
+            raise store.Refused('service', fix)
+    if disable and _systemd('cat', TIMER).returncode == 0:
+        _need(_systemd('disable', TIMER), fix)
 
 
 def lanes_file(projects):
@@ -364,9 +426,9 @@ def stop(anyway=False):
 def stop_line():
     """The system's own command that stops the window, for a person to copy, or none when there is no window: it would fail then."""
     if MAC:
-        return [f'launchctl bootout {_job(WINDOW)}'] * _loaded(WINDOW)
+        return [f'launchctl bootout {_job(label)}' for label in (TELEMETRY, WINDOW) if _loaded(label)]
     config = os.environ.get('XDG_CONFIG_HOME') or _home('.config')
-    return [f'systemctl --user stop {UNIT}'] * os.path.lexists(os.path.join(config, 'systemd/user', UNIT))  # Its file says it even when systemd does not answer: then the line stops here.
+    return [f'systemctl --user stop {unit}' for unit in (TIMER, COUNTER, UNIT) if os.path.lexists(os.path.join(config, 'systemd/user', unit))]
 
 
 def end(paths, left, look=lambda: None):
@@ -376,6 +438,8 @@ def end(paths, left, look=lambda: None):
     `left` gets a line when the Mac's private address may still be there, also when this ends with a refusal.
     `look` comes directly before the end of the lanes, and refuses when one of them has no yes."""
     names = {os.path.basename(path) for path in paths}
+    if any(map(telemetry_job, names)):
+        stop_telemetry(disable=True)
     if UNIT in names:
         found, state = _systemd('cat', UNIT).returncode == 0, _systemd('is-active', UNIT).stdout.strip()
         if not found and state not in ('active', 'activating', 'inactive', 'failed', 'unknown'):

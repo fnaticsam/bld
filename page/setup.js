@@ -93,7 +93,7 @@ function take(s) {
   const came = JSON.stringify(s.answers), before = S.s?.screen
   if (came !== S.came) {
     S.came = came
-    S.a = { projects: [], agents: [], fleet: [], devices: [], allow: true, skills: true, ...s.answers }
+    S.a = { projects: [], agents: [], fleet: [], devices: [], allow: true, skills: true, telemetry: false, ...s.answers }
     S.a.projects.forEach((p) => S.listed.add(p))
   }
   const joined = s.crew?.find((one) => one.is === 'in' && S.s?.crew?.some((old) => old.name === one.name && old.is !== 'in'))
@@ -274,7 +274,7 @@ const answers = (a) => [
   ['agents', 'Agents', list(a.agents.map((x) => AGENTS[x])) || 'None'],
   ['fleet', 'Computers', a.fleet.length ? list([S.s.computer, ...a.fleet.map((one) => one.ssh)]) : 'Just this one'],
   ['phone', 'May open bld', list(a.devices.map(device)) || 'No device yet'],
-  ['extras', 'Extras', list([a.allow && a.agents.includes('claude') && 'Messages without asking', a.skills && 'three starter skills'].filter(Boolean)) || 'None'],
+  ['extras', 'Extras', list([a.allow && a.agents.includes('claude') && 'Messages without asking', a.skills && 'three starter skills', a.telemetry && 'Show Telemetry'].filter(Boolean)) || 'None'],
 ]
 const rowsOf = (rows) => html`<ul class="rows">${rows.map(([to, k, v]) => html`<li><button type="button" class="row pickone go" data-do="edit" data-v="${to}" data-k="e-${to}"><span><small>${k}</small><b>${v}</b></span></button></li>`)}</ul>`
 const next = (to, label = 'Continue') => S.ret ? { label: 'Done', act: 'done' } : { label, act: 'go', v: to }
@@ -345,10 +345,11 @@ const SCREENS = {
 
   extras() {
     const { allow, skills } = S.a
-    return { step: 6, c: 'lilac', t: 'Two extras', h: has('claude') ? 'Two small extras.' : 'One small extra.', p: has('claude') ? 'Both can be changed later.' : 'It can be changed later.',
+    return { step: 6, c: 'lilac', t: has('claude') ? 'Three extras' : 'Two extras', h: has('claude') ? 'Three small extras.' : 'Two small extras.', p: 'You can change these later.',
       art: html`${face(skills ? '' : 'sleep')}${skills && html`<em class="ask up">?</em>`}${face('sleep')}${face(skills ? '' : 'sleep')}${skills && html`<i class="pinm"></i>`}`,
       work: html`<ul class="rows">${has('claude') && tick('flag', 'allow', 'Let lanes write to each other and ask you', small(allow ? 'Claude Code may send, read, reply, ask, withdraw and verify through bld' : 'Then each message waits for your yes in the terminal'))}
-        ${tick('flag', 'skills', 'Add three starter skills', '', { more: html`<ul class="skills ${!skills && 'off'}"><li><b>Grill Me</b> asks the few questions that decide a build.</li><li><b>Quiet UI</b> makes screens calmer and keeps their colour.</li><li><b>Feedback</b> pins comments on a clickable prototype.</li></ul>` })}</ul>`,
+        ${tick('flag', 'skills', 'Add three starter skills', '', { more: html`<ul class="skills ${!skills && 'off'}"><li><b>Grill Me</b> asks the few questions that decide a build.</li><li><b>Quiet UI</b> makes screens calmer and keeps their colour.</li><li><b>Feedback</b> pins comments on a clickable prototype.</li></ul>` })}
+        ${tick('flag', 'telemetry', 'Show Telemetry', small('Counts tokens, code and changes. To do that, it reads your agents’ chats on this computer. Only numbers and project names are kept, and nothing is sent away'))}</ul>`,
       main: S.ret ? next() : { label: 'Continue', act: 'plan' }, back: back('phone') }
   },
 

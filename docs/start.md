@@ -44,6 +44,7 @@ It asks for:
 - the devices that may open bld: your phone and your laptop. A phone that is not in Tailscale yet comes later, in step 4. While Tailscale is off or not signed in on this computer, `bld setup --terminal` still goes on without a phone. **Never choose a computer that runs agents.** A program there could open bld in your name;
 - whether Claude Code lanes may use six bld commands without asking you: send, read, reply, ask, withdraw and verify. If you say no, a lane that wants to reply waits for you in its terminal;
 - whether you want the three starter skills: Grill Me, Quiet UI and Feedback. Setup links them for the agents you chose, and leaves a skill of your own with the same name alone. Say no at a later setup and the links go.
+- whether to show [Telemetry](#telemetry). It starts off.
 
 The first setup downloads about 700 MB from npm and GitHub. If that breaks off, run it again: what is already downloaded is kept.
 
@@ -103,6 +104,14 @@ For a Pi Durable agent, add `--agent ultimate`.
 Tell the agent: "Ask me whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
 
 Something does not work? See [help](help.md).
+
+## Telemetry
+
+To see tokens, lines of code and finished changes, tick **Show Telemetry** during setup. Or run `bld telemetry on` in your own terminal. It asks first. The window picks up the change without a restart. Reload the page if needed.
+
+Every five minutes bld reads your agents’ chats and projects on this computer. Nothing is sent away. Every device you let into the window can see the numbers and project names. [What it keeps and misses](limits.md#telemetry)
+
+Run `bld telemetry` to see when it last counted. Run `bld telemetry off` to stop counting and delete the counts. Undo does the same. Neither changes your agents’ chats.
 
 ## More than one computer
 

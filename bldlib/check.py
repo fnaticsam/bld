@@ -11,7 +11,7 @@ import shutil
 import socket
 import time
 
-from bldlib import changes, lanes, messages, phone, procs, questions, services, store, ultimate
+from bldlib import changes, lanes, messages, phone, procs, questions, services, store, telemetry, ultimate
 from bldlib.services import MAC, run
 
 TAILSCALE_APP = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
@@ -565,6 +565,7 @@ def everything(settings, log, closed):
     switch = 'claude' in agents or settings.get('claude')
     looks = [('installation', lambda: installed(log)), ('window', lambda: services.state(settings['port'])), ('window code', lambda: foreign(closed)), ('projects', lambda: projects(settings)),
              ('main computer', main_computer), ('other computers', other_computers), ('devices', lambda: devices(settings)),
+             ('Telemetry', lambda: telemetry.status(settings)),
              ('notebook', lambda: [one for one in notebook() if switch or one['part'] != 'answers']), ('error log', errors)]
     if switch:
         looks.insert(1, ('Claude Code', lambda: claude_hooks(settings)))

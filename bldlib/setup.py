@@ -20,7 +20,7 @@ import time
 import types
 import urllib.parse
 
-from bldlib import changes, check, lanes, messages, phone, procs, questions, services, store, ultimate
+from bldlib import changes, check, lanes, messages, phone, procs, questions, services, store, telemetry, ultimate
 
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
@@ -28,7 +28,7 @@ PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer ge
 WINDOW_COMMIT = '19fc31acfc525a8abecf99ed288281f2aa77dda5'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
-FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's'
+FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry'
 KEEPS = 'notebook.sqlite3', 'notebook.sqlite3-wal', 'notebook.sqlite3-shm', 'errors.log', 'pictures'
 LAST = 'backups', 'settings.json', 'program', 'setup.json'  # Undo needs these to go on after a failure.
 NAMES = {*FOLDERS, *KEEPS, *LAST, 'window.log', 'cards-read', 'lanes', 'main.json', 'main.word', 'far.log', 'far.log.old', 'far.lock'}
@@ -534,7 +534,7 @@ class Finder:
         self._unseen([one['addresses'] for one in reported if one['addresses']], self.still_listed(malformed))
         return {'projects': projects, 'agents': self.old['agents'],
                 'devices': list(dict.fromkeys(self.first.get(one, one) for one in map(check.plain, self.still_listed(malformed)))), 'allow': self.old['allow'], 'skills': self.old['skills'],
-                'fleet': self.old.get('fleet', [])}
+                'telemetry': self.old.get('telemetry') is True, 'fleet': self.old.get('fleet', [])}
 
     def tailscale(self):
         status = check.tailscale('status', '--json')
@@ -769,7 +769,7 @@ def _unseen(answers, old):
 def checked(given, old, finder=None):
     """The full answers for what a person chose, or a refusal. Every way of asking ends here.
 
-    `given` is {'projects', 'agents', 'devices', 'allow', 'skills'}, and 'fleet' where that was asked. The terminal adds 'owner' and 'ports'. The page gives its
+    `given` is {'projects', 'agents', 'devices', 'allow', 'skills', 'telemetry'}, and 'fleet' where that was asked. The terminal adds 'owner' and 'ports'. The page gives its
     `finder`: then only what that one showed, or an earlier setup saved, can be chosen."""
     status, folders = check.tailscale('status', '--json'), []
     for one in given['projects']:
@@ -808,7 +808,7 @@ def checked(given, old, finder=None):
     # Lanes are known by these two: sessions of this program, with their records in this folder.
     claude, fleet = 'claude' in agents or _joined(), _fleet(given, old, devices, status)
     return {**(_known_by() if claude else {}), **({'fleet': fleet} if fleet else {}), 'projects': projects, 'agents': agents, 'owner': _read_login(owner), 'devices': devices, 'allow': claude and given['allow'],
-            'skills': given['skills'], 'port': window_port, 'https': https, 'ultimate': [one['folder'] for one in projects if one['port']], 'commit': _release()[1]}
+            'telemetry': given.get('telemetry') is True, 'skills': given['skills'], 'port': window_port, 'https': https, 'ultimate': [one['folder'] for one in projects if one['port']], 'commit': _release()[1]}
 
 
 def _known_by():
@@ -858,8 +858,10 @@ class TerminalWay:
         for name, (_, text) in SKILLS.items():
             print(f'  {name}: {text}')
         skills = _yes('Add the three starter skills?', 'y' if old.get('skills', True) else 'n')
+        print('\n' + telemetry.EXPLAIN + '.')
+        show = _yes('Show Telemetry?', 'y' if old.get('telemetry') is True else 'n')
         finder.chosen = devices
-        return {'projects': folders, 'agents': agents, 'ports': ports, 'owner': owner, 'devices': devices, 'allow': allow, 'skills': skills}
+        return {'telemetry': show, 'projects': folders, 'agents': agents, 'ports': ports, 'owner': owner, 'devices': devices, 'allow': allow, 'skills': skills}
 
     def agree(self, prepared, again=False):
         """Whether the owner says yes to exactly this. `again` is the second look, after the window was installed."""
@@ -1188,6 +1190,9 @@ def _plan(answers, log):
     add(SHARED, 'link', os.path.join(os.path.expanduser('~'), '.local/bin/bld'), _in_home('program/bld'))
     for path, text in (services.lanes_file(folders) if only_joined else services.files(_node(), _in_home('window', answers['commit']), _in_home('project'), folders)).items():
         add(SHARED, 'file', path, text)
+    if not only_joined and answers.get('telemetry') is True:
+        for path, text in services.telemetry_files(folders).items():
+            add(telemetry.GROUP, 'file', path, text)
     for step in steps:
         try:
             step()
@@ -1231,12 +1236,20 @@ def prepare(answers, log, old):
     window_path, window_text, window_what = window
     new_window = not os.path.exists(_in_home('window', commit, '.git/bld-ready'))
     new_settings = not os.path.exists(window_path) or _window_now(window_path, answers) is None or changes.fingerprint(window_path, 'file') != changes.hashlib.sha256(window_text.encode()).hexdigest()
+    # The window watches extension settings. A change to Telemetry alone need not end a lane.
+    restart = new_settings
+    on = answers.get('telemetry') is True
+    text, note = telemetry.window(window_text, on, log)
+    if text != window_text:
+        window = window_path, text, window_what + (', and shows Telemetry' if on else ', and removes Telemetry')
+        new_settings = True
     new_home = _home_differs(links, home)
     linger = not services.MAC and not services.lingers()
     inside = [text for wanted, text in (
         (_program_differs(), (_in_home('program'), 'a copy of this program', '')),
         (new_window, (_in_home('window', commit), f'the window, from {source}, with its packages', '')),
-        (new_settings, (window_path, window_what, window_text)),
+        (new_settings, (window[0], window[2], window[1])),
+        (on != bool(log.get('telemetry')), (telemetry.folder(), 'Telemetry counts every five minutes' if on else 'Telemetry stops and its counts are deleted', '')),
         (new_home, (services.user_home(), "the window's own home, with links to your agents' chats. Your own Pi Durable extensions are not loaded in the window", '')),
         (answers != old, (_in_home('settings.json'), 'your answers', '')),
         (linger, ('lingering', 'switched on for you, so bld runs while nobody is logged in', '')),
@@ -1258,7 +1271,7 @@ def prepare(answers, log, old):
     unseen = _unseen(answers, old)
     choices = _choices(answers, len(rows)) + [one.replace('answer no', 'go back') for one in unseen]  # Here, so that the page's way says it too.
     return Prepared(answers=answers, source=source, plan=plan, dropped=dropped, log=log, window=window, links=links, home=home, program=program, inside=inside, anew=[],
-                    new_window=new_window, restart=new_window or new_settings or new_home, linger=linger, same=same, others=_others(), unseen=unseen, rows=rows, choices=choices,
+                    telemetry=note, new_window=new_window, restart=new_window or restart or new_home, linger=linger, same=same, others=_others(), unseen=unseen, rows=rows, choices=choices,
                     summary=['bld will make these changes. It keeps a copy of each file outside its own folder, and bld undo puts them back.', '',
                              *(line for path, what, _ in _paths(plan, dropped, inside, log) for line in (f'  {_line(path)}', f'      {store.shown(what)}')), '', *choices],
                     notes=[f'{_line(path)} is there already and is yours, so bld leaves it as it is.' for path in _skill_links(answers, log)[1]],
@@ -1286,6 +1299,7 @@ def _choices(answers, count):
     for address in answers['devices']:
         devices.setdefault(names.get(address, unnamed), []).append(address)
     extras = ['Claude Code may use six commands of bld without asking'] * bool(answers['allow']) + ['three starter skills'] * bool(answers['skills'])
+    extras += ['Show Telemetry'] * bool(answers.get('telemetry'))
     return [_line(f'{name if number == 0 else "":10} {one}') for name, ones in (
         ('Projects', [one['folder'] for one in answers['projects']]),
         ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': 'Pi Durable'}[one] for one in answers['agents'])]),
@@ -1340,7 +1354,7 @@ def _end_lanes(way, again, written=''):
 
 
 def _restarts(prepared):
-    return prepared.restart or any(one['kind'] == 'file' for one in prepared.plan) or not services.running()
+    return prepared.restart or any(one['kind'] == 'file' and not services.telemetry_job(one['path']) for one in prepared.plan) or not services.running()
 
 
 def confirm(prepared, again=False, way=TerminalWay()):
@@ -1380,6 +1394,8 @@ def _what(change):
     if change['kind'] == 'json':
         return changes.difference(change['path'], change['value']), ''
     if change['kind'] == 'file':
+        if services.telemetry_job(change['path']):
+            return 'a service file for Telemetry, which counts every five minutes', change['text']
         what = "bld's own terminal server, which holds the lanes" if services.LANES in change['path'] else 'the window'
         when = 'at login' if services.MAC else 'when the computer starts'
         return f'a service file of {_lines(change["text"])}: it starts by itself {when} and runs {what}', change['text']
@@ -1850,6 +1866,11 @@ def _carry_out(way, prepared, old, listed=None):
     if _let_in_now() != listed:  # By hand, while the download ran or the second yes was awaited: no other command can.
         raise store.Refused('changed_now', "The window's list of devices was changed while setup ran, or it cannot be read any more, so setup stopped before it wrote there. "
                             f"No file outside bld's own folder was changed. Run {_command()} setup again.")
+    on = answers.get('telemetry') is True
+    if on:
+        telemetry.begin(log, prepared.telemetry)
+    elif log.get('telemetry') or any(map(services.telemetry_job, dropped)):
+        telemetry.stop(log)
     _install_project(*prepared.window[:2])
     way.finder.chosen = None  # The rest has words of its own.
     _install_home(prepared)
@@ -1862,6 +1883,11 @@ def _carry_out(way, prepared, old, listed=None):
             print(text)
     results = {group: _make_group(group, plan, log) for group in
                [SHARED] + [CLAUDE] * ('claude' in answers['agents']) + [ULTIMATE] * ('ultimate' in answers['agents'])}
+    if on:
+        results[telemetry.GROUP] = _make_group(telemetry.GROUP, plan, log)
+    elif log.get('telemetry'):
+        services.forget()
+        telemetry.forget(log)
     if first.linger:
         log['linger'] = services.linger(True)
         changes.remember(log)
@@ -1876,6 +1902,11 @@ def _carry_out(way, prepared, old, listed=None):
             services.insist(answers['port'], known=True)
         except store.Refused as error:
             results[SHARED] = str(error)
+    if on and not results[telemetry.GROUP]:
+        try:
+            telemetry.start()
+        except (OSError, store.Refused):
+            results[telemetry.GROUP] = 'Telemetry did not start. Run: bld telemetry on'
     way.job('start', 'bad' if results[SHARED] else 'ok')
     if answers['ultimate'] != old.get('ultimate', []):
         _ask_projects()
@@ -2248,11 +2279,15 @@ def _start_or_stop(arguments, settings):
         services.start()
         services.wait(settings['port'])
         services.insist(settings['port'])
+        if settings.get('telemetry') is True:
+            services.start_telemetry()
         _print(services.state(settings['port'])[:1] + (check.pairing(settings['port'])[:1] if services.MAC else []))
         return
     services.insist(settings['port'])  # One that opens to anybody must not come back at the next login.
     _end_lanes(way, 'bld service stop')
     address = services.stop()
+    if settings.get('telemetry') is True:
+        services.stop_telemetry()
     print('The window is stopped until you start it, or until this computer starts again.' + ('' if _given_up else ' Your lanes run on.') + (f'\n{address}' if address else ''))
 
 
@@ -2354,8 +2389,8 @@ def command_undo(arguments):
 def _traces(log):
     """What outside bld's folder surely leads into it, while the notes do not say what stood there before: the commands that take it away, and a line about a folder that holds something of the owner's too. bld only names them here."""
     found, home, config = [], os.path.expanduser('~'), os.environ.get('XDG_CONFIG_HOME') or os.path.join(os.path.expanduser('~'), '.config')
-    jobs = [(os.path.join(home, 'Library/LaunchAgents', f'{one}.plist'), f'launchctl bootout gui/{os.getuid()}/{one}') for one in (services.WINDOW, services.LANES)] if services.MAC else [
-        (os.path.join(config, 'systemd/user', services.UNIT), f'systemctl --user disable --now {services.UNIT}')]
+    jobs = [(os.path.join(home, 'Library/LaunchAgents', f'{one}.plist'), f'launchctl bootout gui/{os.getuid()}/{one}') for one in (services.WINDOW, services.LANES, services.TELEMETRY)] if services.MAC else [
+        (os.path.join(config, 'systemd/user', unit), f'systemctl --user disable --now {unit}') for unit in (services.UNIT, services.TIMER, services.COUNTER)]
     for path, end in jobs:
         entry = log['paths'].get(path)
         if entry and changes.led_away(path, entry):
@@ -2535,6 +2570,8 @@ def _undo(held, alone=False):
     if 'computers' not in made:  # An undo that did not finish has deleted that folder. It left their names here.
         others = sorted({*others, *log.get('others', [])})
     print(f'It removes the program and its settings from {_in_home()}.' if only_joined else f'It stops the window and removes the program and its settings from {_in_home()}. It leaves the folders window and project there, and names them at the end.')
+    if log.get('telemetry'):
+        print('It stops Telemetry and deletes its counts.')
     print('While undo runs, bld start refuses. Try again when undo is done.')
     if _joined():
         print('The computer whose window shows the lanes of this one is no longer let in.')
@@ -2613,12 +2650,16 @@ def _undo(held, alone=False):
     with contextlib.suppress(OSError):  # A full disk keeps nobody from an undo.
         changes.remember(log)
 
+    marked = telemetry.mark(log) if log.get('telemetry') else None
+
     def stop(*look):
         services.end(log['paths'], address, *look)
         store.stopped = '\n'.join([store.stopped, *address])
     try:
         lanes.close_all(stop, ends) if 'lanes' in made else stop()
         _same_place(place)
+        if log.get('telemetry'):
+            telemetry.undo(log, marked)
     except store.Refused as refused:
         raise store.Refused(refused.code, '\n'.join([str(refused), *address]))
     outside = _lanes_outside()
@@ -2683,7 +2724,7 @@ def _undo(held, alone=False):
     notes += [one for one in log.get('kept', []) if not any(one in note for note in notes)]  # What a later setup had to name.
     if 's' in made:
         _end_connections()
-    for name in sorted(set(made) - {*LAST, *STAY, 'lanes', *([] if notebook else KEEPS)}):
+    for name in sorted(set(made) - {*LAST, *STAY, 'lanes', 'telemetry', *([] if notebook else KEEPS)}):
         attempt(_in_home(name), lambda: remove(name))
     if failed:
         return _unfinished(failed, notes + address)
