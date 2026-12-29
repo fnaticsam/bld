@@ -28,7 +28,7 @@
 
 - **Virtual Linux machines.** Setup with its page, restart and removal, each on a fresh machine. The model, Tailscale and the phone were simulated.
 - **One try by the owner.** A virtual Mac with a real iPhone, real Tailscale and real Claude Code. Setup, pairing, answering a question, allowing one command and removing the phone worked.
-- **Alerts.** They were refused on that iPhone. The code has changed since, but has not been tried on an iPhone.
+- **Alerts.** They were refused on that iPhone. After a repair, a test alert arrived once on the owner's iPhone, from their own copy with the same alert code. This public version has not been tried for it.
 - **After a restart.** bld did not open on the phone in the first moments after that Mac restarted. The cause is not known.
 - **Not done.** Nobody outside the project has audited bld.
 
