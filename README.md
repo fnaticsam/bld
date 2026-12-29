@@ -1,59 +1,64 @@
 # bld
 
-Your coding agents work on a computer that stays on. Their questions reach your phone.
+bld puts your Claude Code sessions in one window, lets them message each other and sends their questions to your phone.
 
-- **Lanes.** A lane is a coding agent at work in one of your projects. `bld start garden` starts one that keeps running when you close the terminal or your laptop.
-- **Messages.** Lanes send each other short messages. None arrives twice. Each has its sender on it and wakes an agent that is idle.
-- **One Inbox.** When an agent needs a decision, the question waits on your phone. Tap an answer and the agent goes on.
+Use a Linux computer or Mac that stays on. Close your terminal and they keep working. When an agent needs a decision, tap an answer in the Inbox on your phone.
 
-It works with Claude Code and with [Ultimate](https://github.com/HazAT/ultimate), on Linux or a Mac. Codex comes later. One window can also show the Claude Code lanes of [several computers](docs/computers.md).
+**Which agents:**
 
-> **An early version.** Read what setup shows you before you say yes.
+- **Claude Code** works today.
+- **Pi Durable** works today through [Ultimate](https://github.com/HazAT/ultimate), an open source coding agent built on it. You don't need it to use bld with Claude Code.
+- **Codex** is planned for January.
+
+**Early version.** Nobody outside the project has audited its security. Read what setup shows you before you say yes.
+
+- **Tested:** setup, restart and removal on fresh virtual Linux machines with a simulated phone, and one try by the owner on a virtual Mac with a real iPhone.
+- **Known problems:** alerts failed on that iPhone, and the repair has not been tried on one yet. After a restart, bld did not open on the phone in the first moments. The cause is unknown.
+
+[What was tested](docs/limits.md#how-far-it-is-tested)
 
 ## Start
 
+**Before you clone**, get Git and Python 3.9 or newer. On a Mac, use Terminal on the Mac itself.
+
 ```sh
-./bld check    # what is missing, and the command that gets it
-./bld setup    # asks, shows every change, then makes it
+git clone https://github.com/fnaticsam/bld
+cd bld
+./bld check
 ```
 
-[From nothing to the first question on your phone](docs/start.md) has every step, also for the iPhone's Home Screen. [Help](docs/help.md) goes by what you see.
+**Before setup**, follow the install instructions from `check`. You need Node 26, pnpm 10 or newer, tmux 3.2 or newer, and Claude Code. If you want Ultimate too, or instead, it asks for Git 2.54 or newer. Sign in to your agents. Use the same free [Tailscale](https://tailscale.com) account on the computer and phone.
 
-Setup also offers three starter [skills](skills/README.md): Grill Me asks you what decides a build, Quiet UI makes screens calmer, and Feedback pins comments on a prototype. A skill of your own with the same name stays.
-
-## Commands
-
-```
-bld setup | check | undo        install, test and remove it
-bld setup --terminal            the same setup, with its questions in the terminal
-bld start NAME | open NAME      start a lane, or look at it
-bld lanes                       what is running
-bld answers on | off            let your phone answer Claude Code
-bld phone add | list | remove   let in a phone, with a code on a Mac
-bld service start | stop        the window
-bld computers [add | remove NAME]   lanes of other computers in this window
-bld join MAIN CODE | leave      on another computer: let only MAIN in, or nobody
+```sh
+./bld setup
 ```
 
-## What it does to your computer
+Choose your projects in the browser. Keep the terminal open. Setup shows every change there before you approve it. It installs the [window](https://github.com/fnaticsam/bld-window) and starts it as a service. Run `bld undo` to remove it and restore your settings.
 
-- Everything of its own is in `~/.bld`. Setup shows each other file it changes, keeps a copy, and `bld undo` puts it back byte for byte. If you changed it since, undo takes out only what bld had added.
-- Only your listed devices can open the window, over your own private Tailscale network. There is no public address and no account with us.
-- Your phone can read at once, but it answers Claude Code only after your yes in a terminal: when setup asks, or with `bld answers on`. Ultimate has no such switch: a device you let in can answer its agents, write to them and pause them at once.
-- bld never types into a terminal, and a message from one agent is never shown to another as yours.
-- Another computer shows its lanes in your window only after your yes in a terminal there, with its password where `sudo` asks for one. bld then uses the ssh login you have, and adds none.
-- A Claude Code session that runs with another `CLAUDE_CONFIG_DIR` than the one at setup gets no lane.
-- A program that runs as your own user can change bld, and whoever can write bld's notebook as your user can also store an answer there. bld does not protect you from that.
-- On a Mac, a window that is killed or crashes cannot take its private address away first. Until it is back, a program on that Mac could take its port and get the key of your phone. `bld check` says so only while that program still has the port.
-- An agent can open a terminal of its own and start `bld undo` there. It gains no rights by that, but your bld is gone until you set it up again.
-- An Ultimate that was started under an unusual name, or a Claude Code whose program file is not called `claude` and is in none of its usual folders, is known only by its session in bld's notebook. While the notebook is damaged or gone, bld takes it for you.
-- After bld's notebook was moved away or an older one was put back, bld does not know what was sent before. Look in the chat before you send something again. With an older one, a message between lanes can arrive a second time.
-- Whoever may write into the add-on folder of a trusted Ultimate project (`.ultimate/extensions`) may speak as that project's lane, but never as you.
+[Connect your phone and try your first question](docs/start.md). On a Mac, run `bld phone add` and enter the code on your phone.
 
-The program is Python with its standard library only. The window is a separate program with a repository of its own.
+## Who can answer
+
+- **Access.** Only devices you let in can open the window over your own Tailscale network. No public address. No account with us.
+- **Claude Code.** Your phone can read immediately. It can answer only after you say yes in a terminal. Approve during setup or run `bld answers on`. Permission lasts 30 days.
+- **Pi Durable agents** (Ultimate) have no such switch. A device you let in can answer them, write to them and pause them immediately.
+
+Read the [security limits](docs/limits.md), including what other programs on your computer can do.
+
+## Working with agents
+
+A **lane** is one agent session in a project. Run `bld lanes` to list sessions. One window can show Claude Code sessions on [several computers](docs/computers.md).
+
+Setup offers three optional skills and keeps yours if the names match.
+
+- [Grill Me](skills/grill-me/SKILL.md) asks what to build before work starts.
+- [Quiet UI](skills/quiet-ui/SKILL.md) simplifies screens.
+- [Feedback](skills/proto-feedback-kit/skills/proto-feedback/SKILL.md) pins comments to prototypes.
+
+[Commands and limits](docs/limits.md) · [Troubleshooting](docs/help.md)
 
 ## Thanks
 
-The window is built on [Ultimate](https://github.com/HazAT/ultimate) by Daniel Griesser, and Ultimate on [Pi Durable](https://earendil.com/posts/pi-durable/) by Earendil. Thank you both. bld is a separate project, not made or endorsed by them.
+Thanks to Daniel Griesser for [Ultimate](https://github.com/HazAT/ultimate), which powers the window, and to Earendil for [Pi Durable](https://earendil.com/posts/pi-durable/), which powers Ultimate. bld is a separate project. Neither made or endorsed it.
 
-MIT, see [LICENSE](LICENSE).
+[MIT license](LICENSE)

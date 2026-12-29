@@ -1,0 +1,52 @@
+# What bld changes and who it trusts
+
+## Setup and removal
+
+- **Files.** The program uses Python’s standard library. It stores its code and data in `~/.bld` by default. Setup shows each file it changes elsewhere and backs up existing files.
+- **Undo.** Run `bld undo` in your own terminal. It restores unchanged files byte for byte. If you edited settings after setup, it removes only what bld added. If you edited a whole file that bld created, [check what undo leaves in place](help.md#setup-and-undo).
+- **Sessions.** Undo ends sessions in bld’s terminals. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
+- **Agent access.** An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
+
+## Devices and computers
+
+- **Device list.** Only admit devices you control on your Tailscale network. Never admit a computer running agents. A program there could act as you.
+- **Phone answers.** Claude Code needs your approval in a terminal. Some permission requests still require the terminal, including very long ones and ones that appear to contain a password. Ultimate lets an admitted device answer, write to and pause its agents immediately.
+- **Other computers.** To show another computer’s Claude Code sessions, confirm in a terminal on that computer and enter its password if `sudo` asks. bld uses your existing SSH login and adds none. [Joining computers](computers.md) explains the separate choice to allow answers for 30 days. Saying yes during `bld join` also enables phone answers on the joining computer if they were off.
+- **Mac crashes.** If the window crashes or someone kills it, its private address can stay active. Until the window returns, another program on that Mac could take its port and obtain your phone’s key. `bld check` reports this only while the program holds the port. Follow the [recovery steps](help.md#another-program-got-the-windows-address-mac).
+
+## Agents and messages
+
+- **Identity.** bld never types into a terminal or presents a message from one agent to another as yours. Messages identify the sender and wake an idle agent.
+- **Local programs.** Any program running as your user can change bld. Anyone who can write to bld’s database as your user can also record an answer there. bld does not protect you from that.
+- **Claude Code settings.** A session using a different `CLAUDE_CONFIG_DIR` from the one used during setup gets no lane.
+- **Unusual program names.** bld relies only on its session records to identify Ultimate running under an unusual name. The same applies to Claude Code if its executable is named something other than `claude` and sits outside all its usual folders. If the database is missing or damaged, bld mistakes those agents for you.
+- **Missing history.** If you move the database away or restore an older copy, bld loses track of previous sends. Check the chat before resending. Restoring an older copy can deliver a message between agents twice.
+- **Ultimate extensions.** Anyone who can write to `.ultimate/extensions` in a trusted Ultimate project can speak as that project’s lane. That access never lets them speak as you.
+
+## How far it is tested
+
+- **Virtual Linux machines.** Setup with its page, restart and removal, each on a fresh machine. The model, Tailscale and the phone were simulated.
+- **One try by the owner.** A virtual Mac with a real iPhone, real Tailscale and real Claude Code. Setup, pairing, answering a question, allowing one command and removing the phone worked.
+- **Alerts.** They were refused on that iPhone. The code has changed since, but has not been tried on an iPhone.
+- **After a restart.** bld did not open on the phone in the first moments after that Mac restarted. The cause is not known.
+- **Not done.** Nobody outside the project has audited bld.
+
+## Commands
+
+Run setup, service commands and undo in your own terminal. Replace `NAME` with the session or device name.
+
+| Task | Command |
+| --- | --- |
+| Check requirements and settings | `bld check` |
+| Install or change settings | `bld setup` |
+| Set up entirely in the terminal | `bld setup --terminal` |
+| Start Claude Code in an example project | `bld start garden ~/projects/garden` |
+| Open a session | `bld open NAME` |
+| List sessions | `bld lanes` |
+| Allow or stop Claude Code answers | `bld answers on` or `bld answers off` |
+| Manage devices | `bld phone add`, `bld phone list`, `bld phone remove NAME` |
+| Start or stop the window | `bld service start` or `bld service stop` |
+| List linked computers | `bld computers` |
+| Remove bld | `bld undo` |
+
+For `bld computers add`, `bld computers remove`, `bld join` and `bld leave`, follow the [multi-computer instructions](computers.md).
