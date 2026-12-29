@@ -271,6 +271,8 @@ def status(answers):
         with _directory() as fd:
             if _off(fd):
                 return check.found(GROUP, 'broken', 'Telemetry stopped before it could finish switching off.', 'Run: bld telemetry off')
+            if 'summary.json' not in os.listdir(fd) and 0 <= time.time() - os.stat('on', dir_fd=fd, follow_symlinks=False).st_mtime < 400:  # One run may meet setup at work and leave it to the next.
+                return check.found(GROUP, 'working', 'On. The first count comes within about five minutes.')
             info = os.stat('summary.json', dir_fd=fd, follow_symlinks=False)
             if stat.S_ISREG(info.st_mode):
                 last = ' Last counted ' + time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(info.st_mtime)) + '.'

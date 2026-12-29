@@ -40,6 +40,12 @@ class Telemetry(unittest.TestCase):
         self.assertFalse(self.folder.exists() or setup._answers()['telemetry'] or changes.journal()['paths'])
         self.assertEqual(self.window.read_bytes(), before)
 
+    def test_first_count_is_not_broken_yet(self):
+        telemetry.command_telemetry(['on'])
+        self.assertIn('within about five minutes', str(telemetry.status(setup._answers())))
+        os.utime(self.folder / 'on', (1, 1))
+        self.assertIn('not counting', str(telemetry.status(setup._answers())))
+
     def test_no_link(self):
         telemetry.command_telemetry(['on'])
         self.folder.rename(self.home / 'away')

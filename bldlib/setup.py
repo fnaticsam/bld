@@ -25,7 +25,7 @@ from bldlib import changes, check, lanes, messages, phone, procs, questions, ser
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = '19fc31acfc525a8abecf99ed288281f2aa77dda5'
+WINDOW_COMMIT = '6db1bff35edec34097d08466bdb0135778f73695'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
 FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry'
