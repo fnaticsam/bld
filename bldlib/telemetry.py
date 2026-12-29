@@ -112,8 +112,7 @@ def _mark(fd, name, other):
 
 
 def _identity(fd):
-    info = os.fstat(fd)
-    return [info.st_dev, info.st_ino]
+    return os.fstat(fd).st_ino  # A Mac can number its drives anew when it starts.
 
 
 def _ours(log, fd):

@@ -46,6 +46,31 @@ class Telemetry(unittest.TestCase):
         os.utime(self.folder / 'on', (1, 1))
         self.assertIn('not counting', str(telemetry.status(setup._answers())))
 
+    def test_drive_number_changed(self):
+        def moved(look):
+            def seen(*args, **more):
+                (fields, rest) = look(*args, **more).__reduce__()[1]
+                return os.stat_result((*fields[:2], fields[2] + 1, *fields[3:]), rest)
+            return mock.patch.object(os, look.__name__, seen)
+        telemetry.command_telemetry(['on'])
+        with moved(os.stat), moved(os.lstat), moved(os.fstat):
+            telemetry.command_telemetry(['count'])
+            self.counter.count.assert_called_once()
+            telemetry.command_telemetry(['on'])
+            (self.folder / 'summary.json').write_text('{}')
+            telemetry.command_telemetry(['off'])
+        self.assertFalse(self.folder.exists())
+
+    def test_another_folder_is_refused(self):
+        telemetry.command_telemetry(['on'])
+        self.folder.rename(self.root / 'away')
+        self.folder.mkdir(mode=0o700)
+        (self.folder / 'summary.json').touch()
+        with self.assertRaises(store.Refused):
+            telemetry.command_telemetry(['on'])
+        telemetry.command_telemetry(['off'])
+        self.assertTrue((self.folder / 'summary.json').exists())
+
     def test_no_link(self):
         telemetry.command_telemetry(['on'])
         self.folder.rename(self.home / 'away')
