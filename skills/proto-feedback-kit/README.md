@@ -195,8 +195,6 @@ npx playwright install --with-deps chromium
 npm run e2e
 ```
 
-Regenerate the README screenshots with `npm run shots:readme`.
-
 ## Custom adapters
 
 The built-in `generic` adapter follows hash routes and the document title. For another structure, place an optional `adapters.js` beside the published `index.html`. This example recognises a prototype whose root has `data-prototype="acme"`:

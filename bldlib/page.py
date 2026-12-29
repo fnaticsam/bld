@@ -647,7 +647,7 @@ class PageWay:
         crew = self._not_in(answers) if address else []
         if address and (new or unfinished or goes_on or crew):
             device = next((one for one in new if one['system'] in ('iOS', 'android')), new[0] if new else None)
-            if device and self._phone(device, address) and self._allow():
+            if device and self._phone(device, address) and ('claude' not in answers.get('agents', ['claude']) or self._allow()):
                 self._question(answers)
             if crew:
                 self._crew(answers, crew)
@@ -729,7 +729,7 @@ class PageWay:
         return allowed
 
     def _question(self, answers):
-        """One lane starts with a fixed task, once, and its question comes to the phone."""
+        """Start one lane with a fixed task. Claude Code asks its question through bld."""
         self._show(screen='question', lane=lanes.first_state(answers))
         started = False
         while True:
@@ -743,7 +743,7 @@ class PageWay:
                 self._show(lane=lanes.first(answers))
             elif click:
                 self._reply(_refuse('not_now'))
-            elif started:
+            elif started and 'claude' in answers['agents']:
                 self._show(lane=lanes.first_state(answers))
 
     def _not_in(self, answers):

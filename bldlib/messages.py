@@ -39,7 +39,7 @@ def _title(db, lane_id):
     """The lane with its folder's name, and with its id when another lane looks the same."""
     row = _lane(db, lane_id)
     if row is None:
-        return (f'Ultimate {labels._name(os.path.basename(lane_id))}, which bld does not know'
+        return (f'Pi Durable agent {labels._name(os.path.basename(lane_id))}, which bld does not know'
                 if lane_id and lane_id.startswith('ultimate:') else 'lane that is gone')
     shown = [labels.lane(lanes.label(one), os.path.basename(one['folder'])) for one in db.execute('SELECT * FROM lanes').fetchall()]
     mine = labels.lane(lanes.label(row), os.path.basename(row['folder']))
@@ -285,7 +285,7 @@ def stuck(db, lane):
         state = ultimate.state(lane['port'])
         said = state or unread[0]['reason']
     if said in ('paused', 'not_listening'):
-        return because(said, unread[0]['created'], 'Press Play in that Ultimate.' if said == 'paused' else 'Run: bld check')
+        return because(said, unread[0]['created'], 'Press Play in that lane in the bld window.' if said == 'paused' else 'Run: bld check')
     just_woken = any(row['woken'] and row['woken'] > now - SETTLE for row in unread)
     if (lane['provider'] == 'claude' and session['state'] == 'idle' and session['since'] < now - SETTLE and not just_woken
             and not (session['listener_pid'] and procs.alive(session['listener_pid'], session['listener_started']))):
@@ -356,7 +356,7 @@ def _caller(db):
     if session is None:
         raise Refused('not_a_lane', 'bld does not know this shell as part of a running lane. Run it from an agent that was started with: bld start NAME')
     if _lane(db, session['lane'])['provider'] == 'ultimate':
-        raise Refused('use_lane_message', 'Inside Ultimate, use the tool lane_message instead.')
+        raise Refused('use_lane_message', 'Inside a Pi Durable agent, use the tool lane_message instead.')
     return session
 
 

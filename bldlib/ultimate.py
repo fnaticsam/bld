@@ -87,7 +87,7 @@ def _code(pid, entry):
         return None
     name = loader(pid)
     if name:
-        raise store.Refused('loads_code', f'This Ultimate was started with {name}, which can load other code into it. Start it without {name}.')
+        raise store.Refused('loads_code', f'This Pi Durable agent was started with {name}, which can load other code into it. Start it without {name}.')
     given = next((one for one in procs.arguments(pid)[1:] if not caller.HARMLESS.fullmatch(one)), '')
     path = os.path.realpath(os.path.join(procs.folder(pid), given))
     return path[:-len(entry) - 1] if path.endswith('/' + entry) else None
@@ -115,7 +115,7 @@ def _caller():
             place = _place(home)
             if place and place['pid'] == core == os.getppid():
                 if _claimed(place['folder'], home):
-                    raise store.Refused('other_data', 'This project has another data folder in ~/.ultimate. Close this Ultimate, and start it without ULTIMATE_HOME.')
+                    raise store.Refused('other_data', 'This project has another data folder in ~/.ultimate. Close this agent, and start it without ULTIMATE_HOME.')
                 return place
     except (OSError, TypeError, AttributeError, subprocess.SubprocessError):
         pass

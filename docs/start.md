@@ -12,11 +12,9 @@ Get this repository, open a terminal in its folder and run:
 ./bld check
 ```
 
-Each line says `working`, `off`, `old`, `missing` or `broken`, or `note` for something only you can judge, with the command that helps below it. bld names these commands and never runs them for you. You need Node 26, pnpm, Python 3.9, tmux and Claude Code. Ultimate also asks for Git 2.54; Ubuntu 26.04 brings 2.53, and the line for Git shows how to get the newer one.
+Each line says `working`, `off`, `old`, `missing` or `broken`, or `note` for something only you can judge, with the command that helps below it. bld names these commands and never runs them for you. You need Node 26, pnpm, Python 3.9 and tmux. Install Claude Code if you choose it. Use Git 2.54 or newer for Pi Durable agents so their Git hooks work. Ubuntu 26.04 comes with 2.53. The Git line in `bld check` shows how to get the newer version.
 
 **Homebrew,** which most lines for a Mac need, has a line of its own when it is missing. Its installer ends with "Next steps": run the lines it prints there, then open a new terminal. Later, `brew install` can ask whether to go on: answer `y`.
-
-Ultimate is a second agent, and you can do without it. To use it, install it with `npm install -g ultimate@1`, with `sudo` in front if the line for it in check has that. The `@1` matters: version 2 is another program, for Pi Roam, and bld does not work with it.
 
 **Log in to Tailscale before setup:** `sudo tailscale up` on Linux, in the Tailscale app on a Mac.
 
@@ -41,8 +39,8 @@ Setup opens a page in your browser and leads you through it. Keep the terminal o
 It asks for:
 
 - your projects. Setup lists the ones it finds, and you can choose another folder of your home. In the terminal, write their numbers or names, with commas between them, or a full path like `/home/you/projects/shop`; a project outside your home that setup did not find can be named only there. It finds folders with a `.git` that Claude Code knows, that are in your terminal's folder, or that are in a usual place such as `~/projects`, `~/code` or `~/GitHub`. It does not look in Documents, Desktop or Downloads;
-- which agents you use in these projects: Claude Code, Ultimate or both. Codex comes later;
-- in the terminal only: a fixed port for each project's Ultimate, and your Tailscale login. Take what it offers, as the page does;
+- which agents you use in these projects: Claude Code, built-in Pi Durable agents or both. Codex comes later;
+- in the terminal only: a fixed port for each project's Pi Durable agent, and your Tailscale login. Take what it offers, as the page does;
 - the devices that may open bld: your phone and your laptop. A phone that is not in Tailscale yet comes later, in step 4. While Tailscale is off or not signed in on this computer, `bld setup --terminal` still goes on without a phone. **Never choose a computer that runs agents.** A program there could open bld in your name;
 - whether Claude Code lanes may use six bld commands without asking you: send, read, reply, ask, withdraw and verify. If you say no, a lane that wants to reply waits for you in its terminal;
 - whether you want the three starter skills: Grill Me, Quiet UI and Feedback. Setup links them for the agents you chose, and leaves a skill of your own with the same name alone. Say no at a later setup and the links go.
@@ -86,21 +84,23 @@ Setup ends with a list, "Left for you". `bld check` shows it again.
 
 ## 5. Your first question
 
-Did you say yes in setup when it asked whether your phone may answer Claude Code? Then go on with the lane. If not, type this yourself, in a terminal without an agent:
+**Claude Code only:** did you say yes in setup when it asked whether your phone may answer Claude Code? Then go on with the lane. If not, type this yourself, in a terminal without an agent:
 
 ```sh
 bld answers on
 ```
 
-This switch is for Claude Code. Ultimate has none: a device you let in can answer its agents, write to them and pause them at once.
+Pi Durable agents have no such switch: a device you let in can answer them, write to them and pause them immediately.
 
 Start a lane. It keeps running when you close the terminal:
 
 ```sh
-bld start garden ~/projects/garden
+bld start finance-app ~/projects/finance-app
 ```
 
-Tell the agent: "Ask me through bld whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
+For a Pi Durable agent, add `--agent ultimate`.
+
+Tell the agent: "Ask me whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
 
 Something does not work? See [help](help.md).
 
@@ -114,4 +114,4 @@ In bld's folder, run `git pull` and then `./bld setup`. It offers your old answe
 
 ## Taking it away
 
-`bld undo` puts back every file that setup changed (from settings that you changed since, it takes only what bld had added, and keeps a copy) and removes the window and its service. It ends the lanes that run in bld's terminals, after it has named them; go on with a Claude Code session with `claude --resume` in its folder. Your agents' chats and logins stay. It asks before it deletes the notebook with your messages and questions and the window's own chats, and it names everything that it leaves. It deletes only what setup noted as made by bld.
+`bld undo` puts back every file that setup changed (from settings that you changed since, it takes only what bld had added, and keeps a copy) and removes the window's service. It leaves `~/.bld/window` and `~/.bld/project` in place, about 1 GB, because a Pi Durable agent may still run from the one or have work in the other. When you need neither, delete them with the line it shows. It ends the lanes that run in bld's terminals, after it has named them; go on with a Claude Code session with `claude --resume` in its folder. Your agents' chats and logins stay. It asks before it deletes the notebook with your messages and questions and the window's own chats, and it names everything that it leaves. It deletes only what setup noted as made by bld.

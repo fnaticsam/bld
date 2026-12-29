@@ -290,17 +290,47 @@ def _withdraw(ports):
             run(check.cli(), *shlex.split(one))
 
 
-def _ours():
-    """Finds the window's own processes by their command line."""
-    return re.compile(re.escape(os.path.join(os.path.realpath(store.home()), 'window', '')) + r'\S*/(server/main|bin/ultimate)\.ts')
+def _entry(pid):
+    words = procs.arguments(pid)
+    if not words:
+        raise OSError(f'cannot read the arguments of process {pid}')
+    at = next((i for i in range(1, len(words)) if not caller.HARMLESS.fullmatch(words[i])), len(words))
+    if at == len(words):
+        return '', []
+    entry = words[at]
+    if not os.path.isabs(entry):
+        folder = procs.folder(pid)
+        if folder is None:
+            raise OSError(f'cannot read the working folder of process {pid}')
+        entry = os.path.join(folder, entry)
+    return os.path.realpath(entry), words[at + 1:]
+
+
+def _ours(pid):
+    """The window's launcher names its project. A core may outlive that launcher."""
+    window = os.path.join(os.path.realpath(store.home()), 'window', '')
+    project = os.path.join(os.path.realpath(store.home()), 'project')
+    with contextlib.suppress(OSError):
+        entry, args = _entry(pid)
+        if entry.startswith(window) and entry.endswith('/' + caller.LAUNCHER):
+            return next((one for one in args if not one.startswith('-')), None) == project
+        if entry.startswith(window) and entry.endswith('/' + caller.SERVER):
+            parent = procs.parent(pid)
+            if parent:
+                with contextlib.suppress(OSError):
+                    launcher, args = _entry(parent)
+                    if launcher.startswith(window) and launcher.endswith('/' + caller.LAUNCHER):
+                        return next((one for one in args if not one.startswith('-')), None) == project
+            return procs.variable(pid, 'ULTIMATE_HOME') == data(project)
+    return False
 
 
 def _leave(again, anyway=False):
     """Stop the window on a Mac and wait until it has closed. `launchctl bootout` returns at once, while the window still writes files.
     systemd waits by itself for everything in the service. A running window is stopped only when its address is gone, or `anyway`.
     Returns what `_withdraw` said last."""
-    main, rows, ours, ports = _main_process(), procs.every(), _ours(), _ports()
-    held = [pid for pid, _, command in rows if pid == main or ours.search(command)]  # Also one that an earlier stop did not wait for.
+    main, rows, ports = _main_process(), procs.every(), _ports()
+    held = [pid for pid, _, command in rows if pid == main or (('ultimate.ts' in command or 'main.ts' in command) and _ours(pid))]  # Also one that an earlier stop did not wait for.
     for one in held:
         held += [pid for pid, above, _ in rows if above == one and pid not in held]
     held = [(pid, procs.born(pid)) for pid in held]
@@ -481,7 +511,7 @@ def _taken(port):
         if probe.connect_ex(('127.0.0.1', port)) or holds(port):
             return False
     named, pid = lock()
-    return not (named == port and _ours().search(' '.join(procs.arguments(pid) or [])))
+    return not (named == port and _ours(pid))
 
 
 def state(port):

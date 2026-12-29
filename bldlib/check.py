@@ -29,21 +29,19 @@ def _get(mac, apt, name):
 
 
 def ultimate_there(chosen):
-    """A second agent, so nobody needs it who has not chosen it. It has no line of its own for its version."""
+    if not chosen:
+        return found('Ultimate', 'off', 'Pi Durable agents come with bld. You have not chosen them.')
     try:
         lanes._ultimate_program()
-        return found('Ultimate', 'working', 'It is installed.')
-    except store.Refused as refused:
-        why = ('The one here is version 2, for Pi Roam. bld works with version 1, the app.' if refused.code == 'pi_roam' else
-               'You chose it for lanes, and it is not installed.' if chosen else 'It is not installed.')
-        return found('Ultimate', 'missing' if chosen else 'note', why + ('' if chosen else ' You do not need it: it is a second agent for lanes, beside Claude Code.'),
-                     services.npm_install('ultimate@1'))
+    except store.Refused:
+        return found('Ultimate', 'missing', 'You chose Pi Durable agents, but the window they come with is missing or incomplete.', 'In the folder of bld, run: ./bld setup')
+    return found('Ultimate', 'working', 'Pi Durable agents come with bld and are ready.')
 
 
 def git_name(folders):
     """A hint when git refuses commits in a project because it knows no name and email: an Ultimate's helper then leaves its work uncommitted."""
     if services.program('git') and any(os.path.isdir(one) and run('git', '-C', one, 'var', 'GIT_COMMITTER_IDENT').returncode for one in folders):
-        return found('git name', 'note', "Git does not know your name and email, so an Ultimate's helpers cannot commit their work.",
+        return found('git name', 'note', "Git does not know your name and email, so a Pi Durable agent's helpers cannot commit their work.",
                      'git config --global user.name "Your Name" && git config --global user.email you@example.com')
 
 
@@ -82,7 +80,7 @@ def tools(agents, window=True):
             # A Git of any age installs the window; no Git at all does not.
             result.append((found(name, 'missing', f'bld needs {name} {least} or newer.', fix), False))
         elif [int(one) for one in version[0].split('.')] < [int(one) for one in least.split('.')]:
-            asks = {'Git': 'Ultimate asks for', 'Claude Code': 'bld was tried with'}.get(name, 'bld needs')
+            asks = {'Git': 'Pi Durable agents ask for', 'Claude Code': 'bld was tried with'}.get(name, 'bld needs')
             result.append((found(name, 'old', f'This is {version[0]}; {asks} {least} or newer.', fix), optional))
         else:
             result.append((found(name, 'working', version[0]), True))
@@ -322,21 +320,21 @@ def projects(settings):
         elif not port:
             continue
         elif folder in running and ultimate.distrusted(folder):
-            result.append(found(name, 'broken', 'You told its Ultimate not to trust this project, so it is no lane there.',
-                                'choose to trust the project in its Ultimate, or run bld setup and leave it out'))
+            result.append(found(name, 'broken', 'You told the Pi Durable agent to distrust this project.',
+                                'choose to trust the project in your Pi Durable agent, or run bld setup and leave it out'))
         elif loaded.get(folder):
-            result.append(found(name, 'broken', f'Ultimate for {name} was started with {loaded[folder]}, so its messages are off.', 'Start it without.'))
+            result.append(found(name, 'broken', f'The Pi Durable agent for {name} was started with {loaded[folder]}, so its messages are off.', 'Start it without.'))
         elif running.get(folder) == port:
-            result.append(found(name, 'working', f'Its Ultimate runs on port {port}.'))
+            result.append(found(name, 'working', f'Its Pi Durable agent runs on port {port}.'))
         elif folder in running:
-            result.append(found(name, 'broken', f'Its Ultimate runs on port {running[folder]}, and bld looks for it on {port}.',
-                                f'Stop that Ultimate, then run: bld start {shlex.quote(name)} --agent ultimate {shlex.quote(folder)}'))
+            result.append(found(name, 'broken', f'Its Pi Durable agent runs on port {running[folder]}, and bld looks for it on {port}.',
+                                f'Stop that agent, then run: bld start {shlex.quote(name)} --agent ultimate {shlex.quote(folder)}'))
         elif lanes.starting(folder):
-            result.append(found(name, 'off', 'Its Ultimate is still starting.', 'Wait a minute, then run: bld check'))
+            result.append(found(name, 'off', 'Its Pi Durable agent is still starting.', 'Wait a minute, then run: bld check'))
         elif used(port):
-            result.append(found(name, 'broken', f'Another program uses port {port}, which belongs to its Ultimate.', 'bld setup. It offers a free port'))
+            result.append(found(name, 'broken', f'Another program uses port {port}, which belongs to its Pi Durable agent.', 'bld setup. It offers a free port'))
         else:
-            result.append(found(name, 'off', 'Its Ultimate is not running.', f'bld start {shlex.quote(name)} --agent ultimate {shlex.quote(folder)}'))
+            result.append(found(name, 'off', 'Its Pi Durable agent is not running.', f'bld start {shlex.quote(name)} --agent ultimate {shlex.quote(folder)}'))
     return result
 
 
@@ -518,12 +516,14 @@ def everything(settings, log, closed):
         return _only_joined(settings, log)
     agents = settings.get('agents', ['claude'])
     tools_found = [one for one, _ in tools(agents)]
+    for one in tools_found:
+        if not settings and one['part'] == 'Claude Code' and one['state'] == 'missing':  # Nobody has chosen yet.
+            one.update(state='note', text='It is not installed. You need it only for Claude Code lanes.')
     private = private_address(settings)
     if tools_found[0]['part'] != 'Homebrew':
         tools_found = list(filter(None, [homebrew([private])])) + tools_found
     result = tools_found + [private] + computer()
-    if not settings or 'ultimate' in agents:
-        result.insert(len(tools_found), ultimate_there('ultimate' in agents))
+    result.insert(len(tools_found), ultimate_there('ultimate' in agents))
     if settings and 'ultimate' in agents:
         result += filter(None, [git_name([one['folder'] for one in settings.get('projects', [])])])
     if not settings:
@@ -535,9 +535,12 @@ def everything(settings, log, closed):
     if other:
         result.append(found('command bld', 'broken', f'On your PATH, bld is another program: {other}. Your lanes would run that one, so they cannot ask or answer.',
                             'Take it away, or put ~/.local/bin before its folder on your PATH'))
+    # The second: another computer shows the Claude Code lanes of this one. Only Claude Code has the switch for answers.
+    switch = 'claude' in agents or settings.get('claude')
     looks = [('installation', lambda: installed(log)), ('window', lambda: services.state(settings['port'])), ('window code', lambda: foreign(closed)), ('projects', lambda: projects(settings)),
-             ('main computer', main_computer), ('other computers', other_computers), ('devices', lambda: devices(settings)), ('notebook', notebook), ('error log', errors)]
-    if 'claude' in agents or settings.get('claude'):  # The second: another computer shows the Claude Code lanes of this one.
+             ('main computer', main_computer), ('other computers', other_computers), ('devices', lambda: devices(settings)),
+             ('notebook', lambda: [one for one in notebook() if switch or one['part'] != 'answers']), ('error log', errors)]
+    if switch:
         looks.insert(1, ('Claude Code', lambda: claude_hooks(settings)))
     if MAC:
         looks[-1:-1] = [('pairing', lambda: pairing(settings['port'])), ('phone', phone.state)]

@@ -7,13 +7,11 @@
     "e2e": "node --test tests/*.e2e.mjs",
     "shots": "node dev/harness/shots.mjs",
     "demo": "node dev/demo/serve.mjs",
-    "shots:readme": "node dev/demo/shots.mjs",
     "harness": "node dev/harness/serve.mjs",
     "build:fixture": "node dev/harness/build.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "^1.58.0",
-    "sharp": "^0.34.5"
+    "@playwright/test": "^1.58.0"
   },
   "description": "Pinned comments, a feedback panel and version history for clickable HTML prototypes, with an agent skill that turns feedback into the next version.",
   "license": "MIT",

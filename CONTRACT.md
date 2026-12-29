@@ -17,7 +17,7 @@ One Python 3.9+ program, standard library only (a stock Mac has 3.9: no `match`,
 | `bld`, `bldlib/store.py`, `bldlib/hook.py`, `CONTRACT.md` | shared base | the integrator; ask for changes in your report, or make the smallest one and say so |
 | `bldlib/procs.py`, `bldlib/lanes.py` | processes, lanes, start, feed | lanes |
 | `bldlib/messages.py`, `bldlib/labels.py`, `plugins/claude/` | messages and delivery to Claude Code, warnings | messages |
-| `bldlib/ultimate.py`, `addons/ultimate/` | messages for Ultimate lanes | ultimate |
+| `bldlib/ultimate.py`, `addons/ultimate/` | messages for bld's built-in Pi Durable lanes | ultimate |
 | `bldlib/questions.py`, `compat/lane-question` | questions agents ask with `bld ask`, answers from the window | questions |
 | `bldlib/owner.py`, `bldlib/terminal.py`, `bldlib/caller.py`, `compat/lane-message` | the owner's own messages, forwards, terminal questions, permissions, who may answer | owner |
 | `bldlib/setup.py`, `bldlib/services.py`, `docs/` | setup, check, undo, services, power, help page | setup |
@@ -43,8 +43,8 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 
 `messages`:
 - `save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None, needs_reply=False, from_lane=None, from_session=None, item=None, source=None, note=None, repeat_key=None) -> id`, inside the caller's `write`. `source` is `{'lane','session','writer'}` for a forward. It checks length, limits and whether the message can wait. The same `repeat_key` returns the first id.
-- `wake(db, message_id) -> dict` after the commit: `{'state', 'reason'}`. For Claude Code it does nothing but look (the waiter sees the notebook within a second); for Ultimate it calls `ultimate.wake(db, message_id)`.
-- `take(db, session_row, route) -> str|None`: claims everything waiting for this session that fits and returns the finished text. Used by the hooks and `read`. For Ultimate lanes nothing is claimed: `ultimate.collect` returns each unread message until `taken` records it.
+- `wake(db, message_id) -> dict` after the commit: `{'state', 'reason'}`. For Claude Code it does nothing but look (the waiter sees the notebook within a second); for Pi Durable it calls `ultimate.wake(db, message_id)`.
+- `take(db, session_row, route) -> str|None`: claims everything waiting for this session that fits and returns the finished text. Used by the hooks and `read`. For Pi Durable lanes nothing is claimed: `ultimate.collect` returns each unread message until `taken` records it.
 - `stuck(db, lane_row) -> dict|None`: `{'since', 'reason', 'fix'}` for a lane that takes no messages. Reasons: `not_delivered`, `lane_closed`, `no_turn`, `not_listening`, `paused`, `limit`. The lane list adds one of its own, `without_bld`: a session that started before bld was set up, or without its hooks.
 - `rows(db, before=None, limit=200) -> list[dict]` for `messages --json`; `health(db) -> list[dict]` with `{'part', 'state': 'working|off|broken', 'text', 'fix'}`.
 - hook steps `on_start`, `on_prompt`, `on_tool`, `wait`. The trial showed: a hook with `asyncRewake` that exits with 2 wakes an idle session from a plugin, the wake runs the prompt hook, and that hook brings the text. So the waiter's notice is fixed and holds no message text.
@@ -55,7 +55,7 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 
 `owner`: `tell(db, session, text, actor, key, source=None, note=None) -> dict`.
 `caller`: `allowed() -> bool`: whether this call comes from bld's own window server, started by bld's own service. Asked before anything that stores an owner's words.
-`ultimate`: `wake(db, message_id) -> dict`, `places() -> list` (running Ultimate projects in the account's own `~/.ultimate`, with port and folder), `state(port) -> 'idle'|'busy'|'paused'|None`.
+`ultimate`: `wake(db, message_id) -> dict`, `places() -> list` (running Pi Durable projects in the account's own `~/.ultimate`, with port and folder), `state(port) -> 'idle'|'busy'|'paused'|None`.
 `phone`: `state() -> dict` for `check`; `allowed(cookie) -> str|None` is asked by the window through `bld phone verify` on standard input.
 
 ## Several computers

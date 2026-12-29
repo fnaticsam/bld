@@ -16,7 +16,7 @@ const signInLink = (link) => /^https:\/\/login\.tailscale\.com\/[A-Za-z0-9/_-]+$
 const $ = (q, el = document) => el.querySelector(q)
 const list = (l) => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`
 const base = (path) => path.split('/').at(-1)
-const AGENTS = { claude: 'Claude Code', ultimate: 'Ultimate' }
+const AGENTS = { claude: 'Claude Code', ultimate: 'Pi Durable' }
 
 // `pass` holds the secret and the proof while setup runs. `S` is what the page shows: `S.s` the last state, `S.a` the answers as ticked.
 let pass = null, calls = new AbortController()
@@ -308,7 +308,7 @@ const SCREENS = {
 
   agents() {
     const missing = S.s.agents?.filter((a) => !a.there) ?? [], none = missing.length > 1
-    return { step: 3, c: 'pink', t: 'Agents', h: 'Which agents?', p: 'These are on your computer. Their logins and chats stay as they are.',
+    return { step: 3, c: 'pink', t: 'Agents', h: 'Which agents?', p: 'Pi Durable agents come with bld. Your agents’ logins and chats stay as they are.',
       art: html`${has('claude') ? face(S.saw === 'claude' ? 'pop' : '') : DASH}${has('ultimate') ? face(`pale ${S.saw === 'ultimate' ? 'pop' : ''}`, '#7341ce') : DASH}`,
       work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id]) : tick('agents', a.id, AGENTS[a.id], small(none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
         ${missing.some((a) => a.command) && html`<p class="text">To get ${missing.length > 1 ? 'one' : 'it'}, run this in a second terminal:</p>${missing.map((a) => cmd(a.command))}`}${missing.length > 0 && again}`,
@@ -417,6 +417,13 @@ const SCREENS = {
 
   question() {
     const { name, is, answer, open: command, say } = S.s.lane, off = is === 'off', asks = is === 'asks', done = is === 'answered', failed = is === 'failed', runs = !off && !asks && !done && !failed
+    if (!has('claude')) return {
+      step: 10, c: 'pink', t: 'Your first task', h: 'Give your Pi Durable agent a task.', art: face(off ? 'sleep' : ''),
+      work: failed ? html`<p>${name} did not start. Run <code>bld check</code> for help.</p>` : command && is !== 'starting'
+        ? html`<p>Open ${name} in a terminal.</p>${cmd(command)}<p>Give it this task.</p>${cmd(say)}` : null,
+      main: off ? { label: `Start ${name}`, act: 'start' } : is === 'starting' ? null : { label: 'Continue', act: 'skip' },
+      wait: 'Starting the agent', note: off ? skip : ''
+    }
     const said = off ? `${name} gets one small task: ask you something.` : asks ? 'Its question is on your phone.' : failed ? `${name} did not start.`
       : done ? `${answer ? `You said ${answer}. ` : ''}${name} goes on with it.` : say ? `${name} starts. Give it this sentence:` : `${name} starts.`
     return { step: 10, c: 'pink', t: 'Your first question', h: done ? 'That is all there is to it.' : 'Your first question.', p: done ? 'An agent asks, you tap, it goes on.' : 'One lane starts, asks, and waits for your tap.', art: html`${face(done ? 'pop' : '')}${asks && html`<em class="ask up">?</em>`}`,

@@ -23,7 +23,7 @@ npx playwright install --with-deps chromium
 npm run e2e
 ```
 
-For shell changes, check desktop and phone widths, light and dark themes, pins after scrolling, version switching, replies, resolve/reopen, and read-only access. Add focused regression coverage when behaviour changes. Regenerate affected README screenshots with `npm run shots:readme`.
+For shell changes, check desktop and phone widths, light and dark themes, pins after scrolling, version switching, replies, resolve/reopen, and read-only access. Add focused regression coverage when behaviour changes.
 
 ## Single-file kit
 

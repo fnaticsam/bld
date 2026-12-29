@@ -1,6 +1,6 @@
 # Starter skills
 
-Three skills that come with bld. Each is a plain folder that Claude Code, Codex and Ultimate can read.
+Three skills that come with bld. Each is a plain folder that Claude Code, Codex and Pi Durable agents can read.
 
 | Skill | What it does | Where it comes from | Licence |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Three skills that come with bld. Each is a plain folder that Claude Code, Codex 
 
 - **Feedback needs its whole folder.** The skill is in `proto-feedback-kit/skills/proto-feedback/` and uses files two folders up. Link it, do not copy it out. `bld setup` does that for you. On its own it would download the kit from GitHub.
 - **Feedback needs Node 22 or newer,** and a place to publish: a claude.ai Artifact, or your own static site with Supabase.
-- **Grill Me** uses the question card in Ultimate and `bld ask` in other bld lanes. Without either, it asks in the terminal.
+- **Grill Me** uses the question card in Pi Durable agents and `bld ask` in other bld lanes. Without either, it asks in the terminal.
 
 ## What differs from the public copies
 

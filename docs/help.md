@@ -37,8 +37,8 @@ For programs: `bld phone list --json` gives each paired device that still gets i
 | Claude Code says it is signed out (Mac) | The lane was started over ssh, outside the login session | Start lanes with `bld start`, after `bld setup` in the Terminal app |
 | "will start by itself after a login" (Mac) | Nobody has logged in on the Mac's own screen since it started | Log in there |
 | "bld's own terminal server is not running" (Mac) | It was stopped, or macOS may not let it run in the background | Allow "env" in System Settings > General > Login Items & Extensions, then `bld service start` |
-| "Its Ultimate is not running" | It was closed, or the computer started again | `bld start`, as check shows |
-| "Its Ultimate runs on port ..., and bld looks for it on ..." | It was started before setup fixed its port | Stop that Ultimate and start it with `bld start` |
+| Check says the Pi Durable agent is down | It was closed, or the computer started again | `bld start`, as check shows |
+| Check says the Pi Durable agent runs on a different port | It was started before setup fixed its port | Stop that agent and start it with `bld start` |
 
 ## The computer
 
@@ -55,8 +55,8 @@ For programs: `bld phone list --json` gives each paired device that still gets i
 | "The window did not say whether it opens only for a paired device" (Mac) | It is still starting, or it has a fault | Wait a minute and run `bld check` again. If it stays, look at the line about the window |
 | "Another program is served on port ... of this computer's name" (Mac) | A browser sends the key that opens bld to every port of a name, so that program receives it too. This is a note, not a fault | Nothing, if you trust that program as much as bld. If not, the `tailscale serve ... off` line that check shows; it takes that program's address away |
 | "This is not part of bld, and the window may load it" | An extension was put into the window's own folder. Code in there could answer in your name | Move it away, then `bld service start` |
-| Your own Ultimate extensions are missing in the window | The window loads only its own release. Your projects' Ultimates still have them | Nothing to do |
-| "Git does not know your name and email" | Git refuses commits without them, so the work of an Ultimate's helper stays uncommitted | The two git lines that check shows, with your own name and email |
+| Your own Pi Durable extensions are missing in the window | The window loads only the extensions that come with its release. Your projects still have their extensions | Nothing to do |
+| "Git does not know your name and email" | Git refuses commits without them, so the work of a Pi Durable agent's helper stays uncommitted | The two git lines that check shows, with your own name and email |
 | "Another program uses port ..." | Two programs want the same port | `bld setup`. It offers a free one. If the window's own port changed, run the `tailscale serve` line that check shows once more |
 | "bld did not stop the window, because another program could then take its port" (Mac) | The private address could not be taken away first | Do what the line says, for example open the Tailscale app. Then run the same command again |
 | "Another program uses port ..., and your private address leads to it", or "... Tailscale does not say whether your private address leads to it" (Mac) | The window ended without taking its address away, or Tailscale gives no answer about it, and another program took its port. It may have the key of your phone | If Tailscale does not say, look first with the line that check shows. If the address leads there, see [below](#another-program-got-the-windows-address-mac) |
@@ -79,18 +79,18 @@ That program may have the key that opens bld, and it may have put a false page i
 
 ## Other computers
 
-How they join: [several computers](computers.md). The name `garden-box` stands for the other computer, `studio-mac` for the one with the window.
+How they join: [several computers](computers.md). The name `spare-box` stands for the other computer, `studio-mac` for the one with the window.
 
 | You see | Why | What to do |
 |---|---|---|
-| "garden-box does not answer", or "no answer" in the list | It is asleep, switched off, or not in your network. bld cannot know which | Wake it, then `bld check`. Its lanes stay in the list, marked old |
+| "spare-box does not answer", or "no answer" in the list | It is asleep, switched off, or not in your network. bld cannot know which | Wake it, then `bld check`. Its lanes stay in the list, marked old |
 | It takes no ssh | The ssh server is not on | Mac: System Settings > General > Sharing > Remote Login. Linux: install `openssh-server`. That is a full login, on a Mac perhaps from every network it is in |
-| ssh does not know it yet | bld never accepts a key for you | Run `ssh garden-box` once yourself and compare the key it shows with the one on that computer |
+| ssh does not know it yet | bld never accepts a key for you | Run `ssh spare-box` once yourself and compare the key it shows with the one on that computer |
 | Another key came than before | The computer was set up anew, or another one answers under its name | Find out which before you change anything. Do not just accept the new key |
-| "Another computer answers under the name garden-box" | What answered did not know the code of your line. bld asks it nothing any more | Look first where that name leads, in `~/.ssh/config` and your network. Only when it leads to the right computer again: `bld computers add garden-box`, and paste the line at garden-box itself, not over ssh |
+| "Another computer answers under the name spare-box" | What answered did not know the code of your line. bld asks it nothing any more | Look first where that name leads, in `~/.ssh/config` and your network. Only when it leads to the right computer again: `bld computers add spare-box`, and paste the line at spare-box itself, not over ssh |
 | "permission denied" | Your key needs a passphrase, and bld cannot type one | In `~/.ssh/config`: `UseKeychain yes` on a Mac, the socket of your agent as `IdentityAgent` on Linux |
-| "It has not joined yet" | The line was not pasted there, or its hour is over | `bld computers add garden-box` shows a new one |
-| "studio-mac has not come in yet" | The code is over, mistyped or already used. The one that was in before is out since your yes | On the main computer `bld computers add garden-box`, then paste the new line here |
+| "It has not joined yet" | The line was not pasted there, or its hour is over | `bld computers add spare-box` shows a new one |
+| "studio-mac has not come in yet" | The code is over, mistyped or already used. The one that was in before is out since your yes | On the main computer `bld computers add spare-box`, then paste the new line here |
 | You can look at its lanes, but not answer | It was not allowed there, or the 30 days are over | Run `bld join` on that computer |
 | It has another version of bld | It was not updated with the main computer | There: `git pull && ./bld join` |
 | Its clock is wrong, or "Nothing was sent" comes again and again and asks you to set the clocks | The two clocks must agree roughly | Set the clock of both computers. What waits there is kept. But under a clock that is behind, an approval can count after its 24 hours, and under one that is a day ahead an open approval ends: the lane has to ask again |
@@ -110,7 +110,7 @@ Lost studio-mac? Run `bld leave` here, take every key of it out of `~/.ssh/autho
 | "Setup has ended in the terminal", on the page | Setup is done, was stopped, or another page took over | If the terminal still waits, press Enter there. Else run `bld setup` again: it goes on from what is there |
 | "Setup's answers changed meanwhile" | Another setup, or `bld phone add`, saved new answers while this one waited for your yes | Run `bld setup` again. It starts from the new answers |
 | "Nothing was written. First correct this" | A settings file cannot be read safely: a name stands there twice, a section has the wrong shape, or it is not valid JSON | Correct the line it names, then run setup again |
-| "Claude Code: failed" or "Ultimate: failed" | That agent's files could not be written. They were put back; the other agent is set up | Correct what the line names, then run setup again |
+| "Claude Code: failed" or setup reports a Pi Durable agent failure | That agent's files could not be written. They were put back; the other agent is set up | Correct what the line names, then run setup again |
 | "Only you can do this" | `bld setup`, `undo`, `service`, `join`, `leave`, `phone add`, `answers on` and `off`, `computers add` and `remove` stop in a pipe, when an agent runs them, and in a terminal that an agent opened, also inside tmux when an agent started that tmux. This guards against mistakes. An agent that hides what it is can get past it: one that drops its marks, cuts itself loose from what started it, or works in a sandbox that counts its processes anew. Where Linux hides the processes of other accounts from you (`hidepid`), bld refuses all of these for you too, over ssh and after a text login | Open a new window of your terminal program, outside tmux, and run it there. With hidden processes: open a tmux of your own with `tmux -L mine` and run it in there, or ask the administrator to let you see them. If `bld leave` is refused all the same, this shuts the main computer out at once: `rm ~/.bld/main.word`. What it sent before can still arrive |
 | "This computer lets every program act as administrator without a password" | Many cloud computers come this way. Setup goes on, but an agent there could run it as you do | Better: give your user a password for `sudo`, then run setup again |
 | "sudo asks for no password here", at `bld phone add` | This would let a new device into the window, and without a password an agent on this computer could do that too | Give your user a password for `sudo`, then `bld phone add` again |

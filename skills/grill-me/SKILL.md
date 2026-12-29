@@ -31,7 +31,7 @@ Ask about what the work needs: where it ends, what done looks like, what can wai
 
 Use the first of these that you have.
 
-**The `ask` tool (Ultimate).** The card goes to the user's Inbox.
+**The `ask` tool in bld's built-in Pi Durable agent.** The card goes to the user's Inbox.
 - `text` holds the bold line and the bullets. Each entry in `questions` holds one question.
 - For a choice use kind `choice`, or `multi` when several may be picked. Each option has a `label`, one sentence in `detail`, and `recommended: true` on your pick. A sketch goes in its `preview`; screenshots go in `images`.
 - Do not add "Something else" or "Other". The card has its own.

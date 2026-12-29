@@ -130,7 +130,7 @@ def current(db):
                 if os.environ.get('CLAUDE_CODE_SESSION_ID') not in (None, '', row['id']):
                     return None
                 if db.execute('SELECT provider FROM lanes WHERE id = ?', (row['lane'],)).fetchone()['provider'] == 'ultimate':
-                    raise store.Refused('use_lane_message', 'An agent inside Ultimate writes to other lanes with the tool lane_message. '
+                    raise store.Refused('use_lane_message', 'A Pi Durable agent writes to other lanes with the tool lane_message. '
                                         'Ask @ultimate to send it.')
                 return row
     return None
@@ -810,50 +810,55 @@ def _with_bld(path):
     return path if folder in path.split(os.pathsep) else os.pathsep.join(filter(None, [path, folder]))
 
 
-def _environment():
+def _window_variable(name):
+    from bldlib import caller
+    return caller.LOADERS.fullmatch(name) or name in {
+        'ULTIMATE_USER_HOME', 'ULTIMATE_HOME', 'ULTIMATE_BLD', 'ULTIMATE_BUILTIN_EXTENSIONS',
+        'ULTIMATE_REQUIRE_GATE', 'PI_CLAUDE_CODE_COMMAND'}
+
+
+def _environment(ultimate=False):
     """The caller's environment without what belongs to its own terminal, or to the agent that called. Every lane starts with it."""
     drop = {'TMUX', 'TMUX_PANE', 'TERM', 'PWD', 'OLDPWD', 'SHLVL', '_', 'AI_AGENT', *procs.AGENT_MARKS}
     marks = [name for name in procs.AGENT_MARKS if name in os.environ]
     # What else that agent set is its own too: another Ultimate must not open its homes.
     its = tuple(prefix for prefix in ('CLAUDE_', 'ULTIMATE_') if any(name.startswith(prefix[:-1]) for name in marks))
+    if ultimate:
+        drop.update(name for name in os.environ if _window_variable(name))
+        home = os.environ.get('ULTIMATE_USER_HOME', '')
+        if os.path.isabs(home) and not (os.path.realpath(home) + '/').startswith(os.path.realpath(store.home()) + '/'):
+            drop.discard('ULTIMATE_USER_HOME')  # The person's own choice. Setup put bld's add-on there.
     mine = {**os.environ, 'PATH': _with_bld(os.environ.get('PATH') or os.defpath)}
     return {name: value for name, value in mine.items() if re.fullmatch('[A-Za-z_][A-Za-z0-9_]*', name) and name not in drop
             and (name == 'CLAUDE_CONFIG_DIR' or not name.startswith(its))}
 
 
-def _for_pi_roam(program):
-    """Version 2 of Ultimate has the same command, but it is another program: it installs plugins for Pi Roam. Its script says so at its top."""
-    try:
-        with open(program, 'rb') as file:
-            return b'Ultimate on Pi Roam' in file.read(2000)
-    except OSError:
-        return False
-
-
 def _ultimate_program():
-    from bldlib import services
-    folders = [os.environ.get('PATH', ''), *map(os.path.expanduser, PLACES)]
-    found = [one for one in (shutil.which('ultimate', path=folder) for folder in os.pathsep.join(folders).split(os.pathsep) if folder) if one]
-    program = next((one for one in found if not _for_pi_roam(one)), os.path.expanduser('~/.ultimate/clone/bin/ultimate.ts'))
-    if not os.access(program, os.X_OK):
-        if found:
-            raise store.Refused('pi_roam', 'The Ultimate here is version 2, for Pi Roam. bld works with version 1, the app. Run: ' + services.npm_install('ultimate@1'))
-        raise store.Refused('no_agent', 'Ultimate is not installed. Run: ' + services.npm_install('ultimate@1'))
-    return [program, '--no-open']
+    from bldlib import caller, services
+    release = os.path.join(os.path.realpath(store.home()), 'window', _setup('commit') or '')
+    launcher, node = os.path.join(release, caller.LAUNCHER), os.path.join(services.user_home(), 'bin/node')
+    if not os.path.isfile(os.path.join(release, '.git/bld-ready')) or not os.path.isfile(launcher) or not os.access(node, os.X_OK):
+        raise store.Refused('no_agent', 'The window that Pi Durable agents come with is missing or incomplete. In the folder of bld, run: ./bld setup')
+    return [node, caller.SHUT, launcher, '--no-open']
 
 
 # The pane waits until its process is in the notebook. The folder goes to `cd`: tmux itself runs a `#(...)` in the folder it gets.
 WAIT = '"$1" -S "$2" wait-for "$3"; cd -- "$4" && shift 4 && exec "$@"'
 
 
-def _run(db, lane_id, terminal, folder, command):
+def _run(db, lane_id, terminal, folder, command, ultimate=False):
     _serve()
-    environment = _environment()
+    environment = _environment(ultimate)
+    update = list(environment)
+    if ultimate:
+        # Mark old server variables absent in this session too.
+        update += [name for line in _ask_tmux('-N', 'show-environment', '-g', env=environment).stdout.splitlines()
+                   if (name := line.partition('=')[0]) and re.fullmatch('[A-Za-z_][A-Za-z0-9_]*', name) and _window_variable(name)]
     program = ['/bin/sh', '-c', WAIT, 'bld', _tmux()[0], _socket(), terminal, folder, *command]
     # tmux copies the named variables from its caller, so no value shows up in the argument list of a program.
     # `-N`: without a server this fails, and tmux starts none by itself.
     # No limit here and for the go below: _serve just had an answer, and a frozen server would still open the terminal later, with nobody to give it the go.
-    made = _ask_tmux('-N', 'set-option', '-g', 'update-environment', ' '.join(environment), ';', 'set-option', '-g', 'mouse', 'on', ';',
+    made = _ask_tmux('-N', 'set-option', '-g', 'update-environment', ' '.join(update), ';', 'set-option', '-g', 'mouse', 'on', ';',
                      'set-option', '-g', 'status-right', ' leave: Ctrl-b, then d ', ';',
                      'new-session', '-d', '-P', '-F', '#{pane_pid}', '-s', terminal, '-x', '150', '-y', '50',
                      # A `;` at the end of a word would end the command for tmux.
@@ -915,9 +920,7 @@ def _start(name, agent, folder, task=None):
         raise store.Refused('bad_name', 'A lane name has up to 40 letters, digits, dots, dashes or underscores, and no spaces.')
     if not os.path.isdir(folder):
         raise store.Refused('no_folder', f'There is no folder {folder}. Create it first.')
-    if agent == 'ultimate':
-        command = [*_ultimate_program(), folder]
-    else:
+    if agent != 'ultimate':
         program = _program(agent)
         if not program:
             raise store.Refused('no_agent', f'{agent} is not installed, or not on your PATH.')
@@ -929,11 +932,13 @@ def _start(name, agent, folder, task=None):
         if live(db, lane_id) or _runs(terminal):
             name = db.execute('SELECT name FROM lanes WHERE id = ?', (lane_id,)).fetchone()['name']
             raise store.Refused('lane_runs', f'"{name}" already runs in {folder}. Look at it with: {_to_open(db, name, lane_id)}')
-        if agent == 'ultimate' and _place(folder):
-            raise store.Refused('lane_runs', f'Ultimate already runs in {folder}, in a terminal of its own. Stop it there with Ctrl-c, then start it here.')
+        if agent == 'ultimate':
+            if _place(folder):
+                raise store.Refused('lane_runs', f'A Pi Durable agent already runs in {folder}, in a terminal of its own. Look for it there.')
+            command = [*_ultimate_program(), folder]
         with store.write(db):
             _save_lane(db, lane_id, agent, name, folder, True)
-        _run(db, lane_id, terminal, folder, command)
+        _run(db, lane_id, terminal, folder, command, agent == 'ultimate')
         look = _to_open(db, name, lane_id)
         if agent == 'ultimate':
             _wait_for_ultimate(db, name, folder, terminal, look)
@@ -943,6 +948,8 @@ def _start(name, agent, folder, task=None):
             while time.time() < until and _runs(terminal) and not live(db, lane_id):
                 time.sleep(0.3)
         if not _runs(terminal):
+            if agent == 'ultimate':
+                raise store.Refused('not_started', 'The Pi Durable agent stopped before it was ready. Run bld check, then try again with bld start.')
             raise store.Refused('not_started', f'{agent} stopped before it was ready. See why with: cd {_typed(folder)} && {os.path.basename(command[0])}')
         return agent == 'claude' and not live(db, lane_id), look
 
@@ -950,6 +957,7 @@ def _start(name, agent, folder, task=None):
 # The first lane, at the end of setup
 
 TASK = 'Ask me through bld whether to plant tomatoes or beans. When my answer comes, say in one sentence what I chose, and do nothing else.'
+PI_TASK = 'Read the project and tell me in one sentence what it does.'
 _first = {}  # What this process started: the lane, since when, and what went wrong.
 
 
@@ -975,14 +983,15 @@ def first(answers):
 
 def first_state(answers):
     name, agent, _ = _first_of(answers)
-    found = {'name': name, 'is': 'off', 'answer': None, 'open': None, 'say': TASK if agent == 'ultimate' else None}
+    found = {'name': name, 'is': 'off', 'answer': None, 'open': None, 'say': PI_TASK if agent == 'ultimate' else None}
     if not _first:
         return found
     with store.notebook() as db:
         lane = _first['lane']
-        if db.execute('SELECT 1 FROM lanes WHERE id = ?', (lane,)).fetchone():
+        agent_terminal = _terminal(lane, 'ultimate' if agent == 'ultimate' else name)
+        if _runs(agent_terminal) and db.execute('SELECT 1 FROM lanes WHERE id = ?', (lane,)).fetchone():
             found['open'] = _to_open(db, name, lane)
-        asked = db.execute("SELECT * FROM items WHERE lane = ? AND kind = 'ask' AND created >= ? ORDER BY created DESC", (lane, _first['since'])).fetchone()
+        asked = None if agent == 'ultimate' else db.execute("SELECT * FROM items WHERE lane = ? AND kind = 'ask' AND created >= ? ORDER BY created DESC", (lane, _first['since'])).fetchone()
         given = asked and db.execute("SELECT choices, words FROM answers JOIN messages ON messages.item = answers.item WHERE answers.item = ? AND messages.sender = 'owner_answer' "
                                      "AND messages.state IN ('read', 'answered')", (asked['id'],)).fetchone()
         if given:
@@ -993,7 +1002,6 @@ def first_state(answers):
             return {**found, 'is': 'asks', 'say': None}
         if live(db, lane):
             return {**found, 'is': 'working'}
-        agent_terminal = _terminal(lane, 'ultimate' if agent == 'ultimate' else name)
         return {**found, 'is': 'failed' if 'failed' in _first or not _runs(agent_terminal) else 'starting'}
 
 
@@ -1038,7 +1046,7 @@ def starting(folder):
 
 
 def _wait_for_ultimate(db, name, folder, terminal, look):
-    print('Waiting for Ultimate. Its first start can take a minute or two.', end='', flush=True)
+    print('Waiting for the Pi Durable agent. Its first start can take a minute or two.', end='', flush=True)
     try:
         _until_ultimate_is_up(db, name, folder, terminal, look)
     finally:
@@ -1059,7 +1067,7 @@ def _until_ultimate_is_up(db, name, folder, terminal, look):
             return
         if not _runs(terminal):
             return
-    raise store.Refused('not_started', f'Ultimate is still starting after two minutes. Look at it with: {look}')
+    raise store.Refused('not_started', f'The Pi Durable agent is still starting after two minutes. Look at it with: {look}')
 
 
 @_command

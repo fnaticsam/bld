@@ -45,4 +45,4 @@ npm install
 npm run demo
 ```
 
-This builds both versions, loads the v1 feedback and the open v2 comments, and serves the shell at http://localhost:4174/#v2. Comments live in page memory, so a reload resets them. `npm run shots:readme` captures the README screenshots from the same demo.
+This builds both versions, loads the v1 feedback and the open v2 comments, and serves the shell at http://localhost:4174/#v2. Comments live in page memory, so a reload resets them.

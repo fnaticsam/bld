@@ -268,7 +268,7 @@ def command_ask(arguments):
     with store.notebook() as db:
         session = _session(db)
         if db.execute('SELECT provider FROM lanes WHERE id = ?', (session['lane'],)).fetchone()['provider'] == 'ultimate':
-            raise store.Refused('own_questions', 'Ultimate shows its own questions in the window. Ask with your own ask tool.')
+            raise store.Refused('own_questions', 'Pi Durable questions appear in the bld window. Use your ask tool.')
         _keep_pictures(pictures)
         with store.write(db):
             waiting = _open(db, session['id'])

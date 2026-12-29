@@ -541,10 +541,9 @@ class Finder:
         return [{'path': one, 'name': _line(os.path.basename(one)), 'short': _line(_short(one)), 'used': used.get(one, 0) // 1000 or None} for one in known]
 
     def agents(self):
-        ultimate_there = check.ultimate_there(False)
-        there = {'claude': bool(services.program('claude')), 'ultimate': ultimate_there['state'] == 'working'}
-        commands = {'claude': 'curl -fsSL https://claude.ai/install.sh | bash', 'ultimate': ultimate_there['fix']}
-        return [{'id': one, 'there': there[one], 'command': None if there[one] else commands[one]} for one in there]
+        claude = bool(services.program('claude'))
+        return [{'id': 'claude', 'there': claude, 'command': None if claude else 'curl -fsSL https://claude.ai/install.sh | bash'},
+                {'id': 'ultimate', 'there': True, 'command': None}]
 
     def devices(self):
         """The owner's devices, then the saved ones that Tailscale does not show now."""
@@ -810,7 +809,7 @@ class TerminalWay:
         ports, taken = {}, {_window_port(old)}
         for folder in folders if 'ultimate' in agents else ():
             port = _port(folder, old, here, taken)
-            ports[folder] = _ask(f'A port number for Ultimate in {_line(os.path.basename(folder))}. Enter is fine. Write - if you do not use Ultimate there', str(port or '-'), _read_port(taken))
+            ports[folder] = _ask(f'A port number for the Pi Durable agent in {_line(os.path.basename(folder))}. Enter is fine. Write - if you do not use one there', str(port or '-'), _read_port(taken))
             taken.add(ports[folder])
         owner = _ask('Your Tailscale login, the same account as on your phone', old.get('owner') or check.login(status) or '', _read_login)
         known = check.own_devices(status)
@@ -1196,7 +1195,7 @@ def prepare(answers, log, old):
         (_program_differs(), (_in_home('program'), 'a copy of this program', '')),
         (new_window, (_in_home('window', commit), f'the window, from {source}, with its packages', '')),
         (new_settings, (window_path, window_what, window_text)),
-        (new_home, (services.user_home(), "the window's own home, with links to your agents' chats. Your own Ultimate extensions are not loaded in the window", '')),
+        (new_home, (services.user_home(), "the window's own home, with links to your agents' chats. Your own Pi Durable extensions are not loaded in the window", '')),
         (answers != old, (_in_home('settings.json'), 'your answers', '')),
         (linger, ('lingering', 'switched on for you, so bld runs while nobody is logged in', '')),
     ) if wanted]
@@ -1210,7 +1209,7 @@ def prepare(answers, log, old):
     if new_window:
         inside.append(("pnpm's store", "the window's packages, about 1.2 GB on disk. Undo leaves them, because other projects may share them, and names the folder", ''))
     if os.path.isdir(_in_home('window')):
-        inside += [(_in_home('window', name), 'an older window, deleted once the new one runs', '') for name in sorted(os.listdir(_in_home('window'))) if name != commit]
+        inside += [(_in_home('window', name), 'an older window, kept for projects that may still use it', '') for name in sorted(os.listdir(_in_home('window'))) if name != commit]
     program = changes.fingerprint(_source(), 'folder')
     rows = _rows(plan, dropped, inside, log)
     named = [answers, source, window[:2], links, home, program, dropped, rows, [[one[key] for key in ('path', 'kind', 'now', 'after')] + [one.get('text')] for one in plan]]
@@ -1244,7 +1243,7 @@ def _choices(answers, count):
     extras = ['Claude Code may use six commands of bld without asking'] * bool(answers['allow']) + ['three starter skills'] * bool(answers['skills'])
     return [_line(f'{name if number == 0 else "":10} {one}') for name, ones in (
         ('Projects', [one['folder'] for one in answers['projects']]),
-        ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': ULTIMATE}[one] for one in answers['agents'])]),
+        ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': 'Pi Durable'}[one] for one in answers['agents'])]),
         ('May open', [f'{name}  {", ".join(addresses)}' for name, addresses in devices.items()] or ['no device may open bld' if unread(_answers()) else 'no device yet']),
         ('Login', [answers['owner']]), *([('Computers', [f'{one["ssh"]}  its lanes too, once it has joined' for one in answers['fleet']])] if answers.get('fleet') else []), ('Extras', extras or ['none']), ('Changes', [f'{count}, as on the page'])) for number, one in enumerate(ones)]
 
@@ -1339,7 +1338,7 @@ def _what(change):
         what = "bld's own terminal server, which holds the lanes" if services.LANES in change['path'] else 'the window'
         when = 'at login' if services.MAC else 'when the computer starts'
         return f'a service file of {_lines(change["text"])}: it starts by itself {when} and runs {what}', change['text']
-    thing = ('a starter skill' if os.path.basename(change['path']) in SKILLS else "bld's add-on for Ultimate" if change['kind'] == 'folder' else
+    thing = ('a starter skill' if os.path.basename(change['path']) in SKILLS else "bld's add-on for Pi Durable agents" if change['kind'] == 'folder' else
              'the command bld' if change['group'] == SHARED else "bld's plugin for Claude Code, with its hooks")
     return f'{thing}, {"a link to" if change["kind"] == "link" else "a copy of"} {change["value"]}', ''
 
@@ -1830,9 +1829,6 @@ def _carry_out(way, prepared, old, listed=None):
                 services.start()
                 services.wait(answers['port'], lambda: way.job('start', 'now'))
             services.insist(answers['port'], known=True)
-            for name in os.listdir(_in_home('window')):
-                if name != commit:
-                    changes.clear(_in_home('window', name))
         except store.Refused as error:
             results[SHARED] = str(error)
     way.job('start', 'bad' if results[SHARED] else 'ok')
@@ -1840,10 +1836,11 @@ def _carry_out(way, prepared, old, listed=None):
         _ask_projects()
     print()
     for group, problem in results.items():
-        print(f'{group}: {"ready" if problem is None else "failed. " + problem}')
+        print(f'{"Pi Durable agent" if group == ULTIMATE else group}: {"ready" if problem is None else "failed. " + problem}')
     if not any(results.values()):
         inside = answers['devices'] and not services.MAC  # On Linux a chosen device is in already.
-        store.stopped = f'bld is set up. {"" if inside else "For your phone, run: bld phone add. "}To let your phone answer Claude Code, run: bld answers on'
+        store.stopped = ('bld is set up.' + ('' if inside else ' For your phone, run: bld phone add.')
+                         + (' To let your phone answer Claude Code, run: bld answers on' if 'claude' in answers['agents'] else ''))
     _finish(way, answers, log, results)
     return 1 if any(results.values()) else 0
 
@@ -1944,7 +1941,7 @@ def _may_come_in(main, now, own, prepared, again, replaces):
     if now and now['in'] and replaces:
         print(f'\n{_line(now["main"])} stays let in until you have answered the last question and bld says that {main} may come in. '
               f'If {_line(now["main"])} is lost or stolen, stop here and run first: bld leave. That shuts it out at once. Then paste this line again.')
-    print(f'\nThe window on {main} will show the lanes of this computer: Codex lanes and Ultimates by name, project and state, and Claude Code lanes also with their chats, questions and permission requests. '
+    print(f'\nThe window on {main} will show the lanes of this computer: Codex lanes and Pi Durable agents by name, project and state, and Claude Code lanes also with their chats, questions and permission requests. '
           f'Each request comes with the whole command, also when {main} may not answer. Only one that is too long or hides something comes without. '
           'bld keeps a copy of each file that it changes outside its own folder, and bld undo puts them back.\n')
     inside = [*prepared.inside, (_in_home('main.json'), f'that {main} is let in, with the secret that both share', '')]
@@ -2410,7 +2407,8 @@ def _removed(log):
 
 
 LINGER_OFF = f'sudo loginctl disable-linger {os.environ.get("USER") or os.getuid()}'
-OWN = {'program', 'window', 'project', 'backups', 'settings.json'}  # Only setup makes these. A notebook, a log or a lock can come from one look into an empty place.
+STAY = 'window', 'project'  # A Pi Durable agent can run from the one after undo, and the other can hold somebody's work. Undo names them and deletes neither.
+OWN = {'program', 'backups', 'settings.json'}  # Only setup makes these. A notebook, a log or a lock can come from one look into an empty place.
 
 
 def _old_address(ports, serve):
@@ -2491,7 +2489,7 @@ def _undo(held, alone=False):
     ends_there = 'That ends too, and undo tells them.' if others else 'That ends too.'
     if 'computers' not in made:  # An undo that did not finish has deleted that folder. It left their names here.
         others = sorted({*others, *log.get('others', [])})
-    print(f'It removes the program and its settings from {_in_home()}.' if only_joined else f'It stops the window and removes the program, the window and their settings from {_in_home()}.')
+    print(f'It removes the program and its settings from {_in_home()}.' if only_joined else f'It stops the window and removes the program and its settings from {_in_home()}. It leaves the folders window and project there, and names them at the end.')
     if _joined():
         print('The computer whose window shows the lanes of this one is no longer let in.')
     if others:
@@ -2639,7 +2637,7 @@ def _undo(held, alone=False):
     notes += [one for one in log.get('kept', []) if not any(one in note for note in notes)]  # What a later setup had to name.
     if 's' in made:
         _end_connections()
-    for name in sorted(set(made) - {*LAST, 'lanes', *([] if notebook else KEEPS)}):
+    for name in sorted(set(made) - {*LAST, *STAY, 'lanes', *([] if notebook else KEEPS)}):
         attempt(_in_home(name), lambda: remove(name))
     if failed:
         return _unfinished(failed, notes + address)
@@ -2681,8 +2679,12 @@ def _undo(held, alone=False):
         if failed:
             return _unfinished(failed, notes + left)
     rest = set(os.listdir(_in_home()))
+    stay = [_in_home(name) for name in STAY if name in rest & set(made)]
+    if stay:
+        left.append(f'bld leaves {" and ".join(map(_line, stay))} ({_size(*stay)}): a Pi Durable agent may still run from there, or have work there. '
+                    f'When you need neither, delete them with: rm -rf {" ".join(map(shlex.quote, stay))}')
     kept = set() if notebook else {name for name in rest & set(KEEPS) if name in made and _is(name)}
-    others_own = sorted(one for one in rest - kept if not any(_in_home(one) in note for note in notes))  # A backup that could only be kept here is named there.
+    others_own = sorted(one for one in rest - kept if _in_home(one) not in stay and not any(_in_home(one) in note for note in notes))  # A backup that could only be kept here is named there.
     if others_own:
         left.append(f'Not noted as made by bld, so left in {_in_home()}: {", ".join(others_own)}')
     if kept:

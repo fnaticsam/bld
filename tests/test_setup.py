@@ -127,6 +127,7 @@ class Guards(unittest.TestCase):
         with self.assertRaises(store.Refused):  # Setup, in a folder that is used for something else.
             setup._own_names(changes.journal())
         os.mkdir(home + '/project')
+        changes.write(home + '/project/notes', 'keep these')
         os.mkdir(self.folder.name + '/photos')
         changes.write(self.folder.name + '/photos/project.json', json.dumps({'root': os.path.realpath(home) + '/project'}))
         data, elsewhere = self.folder.name + '/data', os.path.join(self.folder.name, 'mine')
@@ -136,12 +137,14 @@ class Guards(unittest.TestCase):
         changes.remember({**changes.journal(), 'made': ['project', 'lanes', 'setup.json'], 'data': data})
         with unittest.mock.patch.object(setup, '_only_owner'), unittest.mock.patch.object(setup, '_yes', return_value=True), \
                 unittest.mock.patch.object(services, 'run', return_value=services.run('true')), unittest.mock.patch.dict(os.environ, {'TMUX': ''}), \
-                unittest.mock.patch.object(services, 'main_process', return_value=0):  # As launchd says it when no window runs. Only a Mac asks.
+                unittest.mock.patch.object(lanes, '_lasting', return_value={}), unittest.mock.patch.object(services, 'main_process', return_value=0):
             with unittest.mock.patch.object(setup, '_yes', side_effect=KeyboardInterrupt), contextlib.redirect_stderr(io.StringIO()) as said:
                 self.assertEqual(runpy.run_path(lanes.THIS)['main'](['undo']), 130)
             self.assertEqual(said.getvalue(), '\nStopped. Nothing was changed.\n')
             self.assertEqual(setup.command_undo([]), 0)
-        self.assertEqual(sorted(os.listdir(home)), ['lanes', 'pictures'])
+        self.assertEqual(sorted(os.listdir(home)), ['lanes', 'pictures', 'project'])
+        with open(home + '/project/notes') as file:
+            self.assertEqual(file.read(), 'keep these')
         self.assertTrue(os.path.exists(elsewhere) and os.path.exists(self.folder.name + '/photos/project.json'))
 
     def test_undo_deletes_the_windows_data_only_when_noted_no_link_its_own_word_and_a_yes(self):
@@ -1496,18 +1499,18 @@ class Guards(unittest.TestCase):
     def test_a_device_that_is_off_the_windows_list_does_not_come_back_by_an_undo_that_broke_off_or_a_setup_that_stood_open(self):
         lost, phone_, home = '100.64.0.9', '100.64.0.4', setup._in_home()
         os.makedirs(home + '/project/.ultimate', 0o700)
-        window, broke, clear = home + '/project/.ultimate/settings.json', OSError(13, 'Permission denied', home + '/window'), changes.clear
+        window, broke, clear = home + '/project/.ultimate/settings.json', OSError(13, 'Permission denied', home + '/user'), changes.clear
 
         def begin(listed):
-            os.makedirs(os.path.dirname(window), exist_ok=True), os.makedirs(home + '/window', exist_ok=True)
+            os.makedirs(os.path.dirname(window), exist_ok=True), os.makedirs(home + '/user', exist_ok=True)
             changes.write(window, json.dumps({'cockpit': {'devices': listed}})), changes.write(home + '/settings.json', json.dumps({'port': 4781, 'devices': [lost, phone_]}))
-            changes.remember({**changes.journal(), 'made': ['project', 'settings.json', 'setup.json', 'window']})
+            changes.remember({**changes.journal(), 'made': ['project', 'settings.json', 'setup.json', 'user']})
         begin([phone_])
         with unittest.mock.patch.multiple(services, end=lambda *_: None, main_process=lambda: 0, forget=lambda: None), unittest.mock.patch.object(check, 'tailscale', return_value={}), \
                 unittest.mock.patch.multiple(setup, _only_owner=unittest.mock.DEFAULT, _yes=lambda *_: True), unittest.mock.patch.object(lanes, 'inside', return_value=False), \
-                unittest.mock.patch.object(changes, 'clear', lambda path: clear(path) if path != home + '/window' else (_ for _ in ()).throw(broke)), contextlib.redirect_stdout(io.StringIO()):
+                unittest.mock.patch.object(changes, 'clear', lambda path: clear(path) if path != home + '/user' else (_ for _ in ()).throw(broke)), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(setup.command_undo([]), 1)
-        self.assertEqual((os.path.exists(window), setup._answers()['devices']), (False, [phone_]))
+        self.assertEqual((os.path.exists(window), setup._answers()['devices']), (True, [phone_]))
         both = [lost, phone_]
         for listed, chosen, now, ends in ((both, both, [phone_], 'changed'), (both, both, both, 'written'), (both, [phone_], both, 'written'), (both, both, None, 'changed'), ([phone_], both, [phone_], 'written'),
                                           ([phone_], [phone_], both, 'changed'), ([], both, [], 'written')):
