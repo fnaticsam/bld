@@ -3,6 +3,7 @@
 ## Setup and removal
 
 - **Files.** The program uses Python’s standard library. It stores its code and data in `~/.bld` by default. Setup shows each file it changes elsewhere and backs up existing files.
+- **Temporary names.** Before bld writes a file or copies a folder, it deletes whatever has the same name with `.bld-new` added, such as `settings.json.bld-new`. That includes a folder of yours and everything in it. Keep nothing under such a name.
 - **Undo.** Run `bld undo` in your own terminal. It restores unchanged files byte for byte. If you edited settings after setup, it removes only what bld added. The window’s files stay in `~/.bld` until you delete them. While undo runs, `bld start` refuses. Try again when undo is done. If you edited a whole file that bld created, [check what undo leaves in place](help.md#setup-and-undo).
 - **Sessions.** Undo ends sessions in bld’s terminals. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
 - **Agent access.** An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
