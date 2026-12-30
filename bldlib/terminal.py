@@ -289,11 +289,13 @@ def _beside(event, kind, card, helper=None):
 
         def front():
             """What stays the same while the dialog is open. Another's can be in front of a workflow step's."""
-            now = True if held else _dialog(lane['pid'], lane['id'], kinds)
+            if held:
+                return lanes._record(parent).get('sessionId')
+            now = _dialog(lane['pid'], lane['id'], kinds)
             return now if helper is None or now is None else True
 
         for _ in range(25):  # The dialog is drawn just after this starts.
-            since = front()
+            since = lane['id'] if held else front()
             if since is not None:
                 break
             time.sleep(0.2)
@@ -317,9 +319,12 @@ def _beside(event, kind, card, helper=None):
             nonlocal seen
             if os.getppid() != parent or front() != since:
                 return False
+            if held:
+                return db.execute("SELECT 1 FROM sessions WHERE id = ? AND pid = ? AND started = ? AND lane = ? AND state != 'ended'",
+                                  (lane['id'], parent, lane['started'], lane['lane'])).fetchone() is not None
             # While a helper's dialog waits too, Claude Code's record can stay the same. Only the chat file tells then.
             grown, seen = size() != seen, size()
-            return held or not grown or _decided(body) is None
+            return not grown or _decided(body) is None
 
         if let_go() or held and card['terminal_only']:
             _hand_over(db, item, lane, kind, body)

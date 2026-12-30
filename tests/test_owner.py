@@ -98,6 +98,46 @@ class Owner(unittest.TestCase):
                     self.assertIn('Hello', messages.take(db, {'id': SESSION, 'pid': os.getpid(), 'started': procs.born(os.getpid()), 'lane': 'l'}, 'hook'))
         self.assertEqual([one.get('result') or one['error'] for one in map(json.loads, out.getvalue().splitlines())], ['unknown', 'unknown', 'unavailable', 'queued'])
 
+    def test_a_helpers_permission_belongs_to_the_chat_that_asked(self):
+        pid, record, claim = os.getppid(), terminal.Path(store.home()) / 'record', terminal._claim
+        folder = terminal.Path(store.home()) / 'chat' / 'subagents'
+        (folder / 'workflows').mkdir(parents=True)
+        for path in ('agent-one.jsonl', 'agent-two.jsonl', 'workflows/agent-step.jsonl'):
+            (folder / path).touch()
+        terminal._listened(now=True)
+        yes, keep = {'decision': {'behavior': 'allow'}}, ('one', 'two', 'step', 'dialog', 'once')
+
+        def wait(seconds):
+            if seconds == 0.05:
+                return record.write_text(good) if case == 'once' else None
+            rows = self.db.execute("SELECT id, revision FROM items WHERE session = ? AND state = 'open' ORDER BY rowid", (session,)).fetchall()
+            if case == 'two' and len(rows) == 1:
+                self.assertEqual(terminal.on_permission(dict(event, agent_id='two'), 'claude'), yes)
+            if case in ('record', 'resume', 'broken', 'once'):
+                record.write_text('{' if case in ('broken', 'once') else good.replace(session, 'next'))
+            if case in ('resume', 'moved'):
+                terminal.lanes.register(self.db, 'claude', 'next', pid, '/shop')
+                terminal.lanes.register(self.db, 'claude', session, os.getpid(), '/shop')
+            terminal.answer(self.db, rows[-1][0], 'permission', rows[-1][1], lane, session, ME, store.new_id(), '{"answer":"yes"}')
+            if case == 'ended':
+                terminal.lanes.register(self.db, 'claude', 'next', pid, '/shop')
+            if case == 'missing':
+                record.unlink()
+        def claimed(*args):
+            answer = claim(*args)
+            if case == 'claimed':
+                record.write_text(good.replace(session, 'next'))
+            return answer
+        for case in keep + ('resume', 'claimed', 'record', 'moved', 'ended', 'missing', 'broken'):
+            session = store.new_id()
+            lane = terminal.lanes.register(self.db, 'claude', session, pid, '/shop')
+            good = json.dumps(dict(pid=pid, procStart=procs.born(pid).rpartition('-')[2], sessionId=session, status='waiting', waitingFor='permission prompt', statusUpdatedAt=1))
+            record.write_text(good)
+            event = dict(session_id=session, tool_name='Read', tool_input={}, cwd='/shop', transcript_path=str(folder.parent), agent_id={'dialog': None, 'step': 'step'}.get(case, 'one'))
+            with self.subTest(case=case), mock.patch.object(terminal.lanes, '_record_file', return_value=record), mock.patch.object(time, 'sleep', wait), \
+                    mock.patch.object(terminal, '_claim', claimed), mock.patch.object(terminal.signal, 'signal'):
+                self.assertEqual(terminal.on_permission(event, 'claude'), yes if case in keep else None)
+
     def test_a_question_that_no_phone_can_show_goes_back_only_when_a_phone_would_have_had_it(self):
         def ask(question, *labels):
             asked = {'question': question, 'header': 'Now', 'multiSelect': False, 'options': [{'label': one, 'description': ''} for one in labels]}
