@@ -228,8 +228,18 @@ def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False, p
     mode = original.st_mode & 0o777 if original else 0o600
     if current:
         mode &= current.st_mode
-    with open(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode & 0o600), 'wb') as file:
+    kept = {}
+    if source and hasattr(os, 'listxattr'):
+        try:
+            kept = {name: os.getxattr(source, name) for name in os.listxattr(source) if name.startswith('user.')}
+        except OSError as error:
+            if error.errno != errno.ENOTSUP:
+                raise
+    with open(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as file:
         file.write(_bytes(source) if source else text.encode())
+    for name, value in kept.items():  # Before the access list, which closes the file to its owner too until `_replace`.
+        with contextlib.suppress(OSError):  # Not every disk keeps them.
+            os.setxattr(new, name, value)
     if original:
         group = (current or original).st_gid
         if original.st_gid != group:
@@ -243,11 +253,6 @@ def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False, p
                 os.removexattr(new, ACL)
         except OSError:
             mode &= 0o700
-    if source and hasattr(os, 'listxattr'):
-        for name in os.listxattr(source):
-            if name.startswith('user.'):
-                with contextlib.suppress(OSError):  # Not every disk keeps them.
-                    os.setxattr(new, name, os.getxattr(source, name))
     _replace(path, new, expected, setup, mode & 0o600 if private else mode)
 
 

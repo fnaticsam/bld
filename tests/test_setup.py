@@ -132,6 +132,11 @@ class Guards(unittest.TestCase):
         with unittest.mock.patch.object(changes, '_parted', return_value=({}, [])):
             changes._take_out(self.path, {'after': ''}, self.path + '.copy')
         self.assertEqual((os.stat(self.path + '.before-undo').st_mode & 0o777, os.getxattr(self.path + '.copy', 'user.note')), (0o600, b'mine'))
+        os.chmod(self.path + '.copy', 0o400)
+        changes.copy(self.path + '.copy', self.path + '.closed')
+        with unittest.mock.patch.object(os, 'listxattr', side_effect=OSError(changes.errno.ENOTSUP, 'not supported')):
+            changes.copy(self.path, self.path + '.bare')
+        self.assertEqual((os.getxattr(self.path + '.closed', 'user.note'), [name for name in os.listdir(self.folder.name) if '.bld-new-' in name]), (b'mine', []))
 
     def test_settings_keep_their_access_list(self):
         key = 'system.posix_acl_access'
@@ -139,12 +144,14 @@ class Guards(unittest.TestCase):
         acl += bytes.fromhex('04000000ffffffff 10000400ffffffff 20000000ffffffff')
         changes.write(self.path, '{}')
         try:
+            os.setxattr(self.path, 'user.note', b'mine')
             os.setxattr(self.path, key, acl)
         except (OSError, AttributeError) as error:
             self.skipTest(str(error))
         changes.copy(self.path, self.path + '.copy')
         changes.write(self.path, 'new')
         self.assertEqual([key in os.listxattr(path) and os.getxattr(path, key) for path in (self.path, self.path + '.copy')], [acl, acl])
+        self.assertIn('user.note', os.listxattr(self.path + '.copy'))
 
     def test_a_lost_group_or_a_late_chmod_closes_settings(self):
         changes.write(self.path, '{}')
