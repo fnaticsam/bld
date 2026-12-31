@@ -221,7 +221,7 @@ def _replace(path, new, expected, setup=False, allowed=None):
         os.unlink(old)
 
 
-def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False):
+def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False, private=False):
     current = os.stat(path) if os.path.exists(path) else None
     original = os.stat(source) if source else current
     access = _acl(source or path) if original else None
@@ -243,10 +243,15 @@ def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False):
                 os.removexattr(new, ACL)
         except OSError:
             mode &= 0o700
-    _replace(path, new, expected, setup, mode)
+    if source and hasattr(os, 'listxattr'):
+        for name in os.listxattr(source):
+            if name.startswith('user.'):
+                with contextlib.suppress(OSError):  # Not every disk keeps them.
+                    os.setxattr(new, name, os.getxattr(source, name))
+    _replace(path, new, expected, setup, mode & 0o600 if private else mode)
 
 
-def copy(source, path, expected=_UNCHECKED):
+def copy(source, path, expected=_UNCHECKED, private=False):
     """Put a copy of a file, link or folder at a path, whole or not at all."""
     new = f'{path}.bld-new-{secrets.token_hex(8)}'
     if os.path.islink(source):
@@ -258,7 +263,7 @@ def copy(source, path, expected=_UNCHECKED):
                 if not os.path.islink(one):
                     os.chmod(one, os.stat(one).st_mode & 0o755 | 0o600)
     else:
-        return _file(new, path, source=source, expected=expected)
+        return _file(new, path, source=source, expected=expected, private=private)
     if os.path.isdir(path) and not os.path.islink(path):
         clear(path)
     os.replace(new, path)
@@ -658,7 +663,7 @@ def _take_out(path, entry, saved):
     number, copied = 1, f'{path}.before-undo'
     while os.path.lexists(copied):
         number, copied = number + 1, f'{path}.before-undo-{number + 1}'
-    copy(path, copied, None)
+    copy(path, copied, None, True)  # The owner may close the file just now.
     expected = hashlib.sha256(old).hexdigest()
     if settings or saved:
         indent = re.match(r'\s*\{\s*?\n([ \t]+)"', text)

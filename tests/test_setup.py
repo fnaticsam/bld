@@ -121,6 +121,18 @@ class Guards(unittest.TestCase):
             changes.make(change, log)
         self.assertEqual(changes.read_json(self.path), {'newer': 1})
 
+    def test_copies_keep_user_attributes_and_the_safety_copy_is_private(self):
+        changes.write(self.path, '{"own": 1}')
+        os.chmod(self.path, 0o644)
+        try:
+            os.setxattr(self.path, 'user.note', b'mine')
+        except (OSError, AttributeError) as error:
+            self.skipTest(str(error))
+        changes.copy(self.path, self.path + '.copy')
+        with unittest.mock.patch.object(changes, '_parted', return_value=({}, [])):
+            changes._take_out(self.path, {'after': ''}, self.path + '.copy')
+        self.assertEqual((os.stat(self.path + '.before-undo').st_mode & 0o777, os.getxattr(self.path + '.copy', 'user.note')), (0o600, b'mine'))
+
     def test_settings_keep_their_access_list(self):
         key = 'system.posix_acl_access'
         acl = bytes.fromhex('02000000 01000600ffffffff 02000400') + os.getuid().to_bytes(4, 'little')
