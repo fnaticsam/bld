@@ -121,6 +121,30 @@ class Guards(unittest.TestCase):
             changes.make(change, log)
         self.assertEqual(changes.read_json(self.path), {'newer': 1})
 
+    def test_settings_keep_their_access_list(self):
+        key = 'system.posix_acl_access'
+        acl = bytes.fromhex('02000000 01000600ffffffff 02000400') + os.getuid().to_bytes(4, 'little')
+        acl += bytes.fromhex('04000000ffffffff 10000400ffffffff 20000000ffffffff')
+        changes.write(self.path, '{}')
+        try:
+            os.setxattr(self.path, key, acl)
+        except (OSError, AttributeError) as error:
+            self.skipTest(str(error))
+        changes.copy(self.path, self.path + '.copy')
+        changes.write(self.path, 'new')
+        self.assertEqual([key in os.listxattr(path) and os.getxattr(path, key) for path in (self.path, self.path + '.copy')], [acl, acl])
+
+    def test_a_lost_group_or_a_late_chmod_closes_settings(self):
+        changes.write(self.path, '{}')
+        stat, other = os.stat, types.SimpleNamespace(st_mode=0o644, st_gid=123456)
+        with unittest.mock.patch.object(os, 'stat', lambda path: other if path == self.path else stat(path)), unittest.mock.patch.object(os, 'chown', side_effect=OSError):
+            changes.write(self.path, 'new')
+        group = os.stat(self.path).st_mode & 0o777
+        os.chmod(self.path, 0o644)
+        with unittest.mock.patch.object(os, 'link', side_effect=lambda *args, **kwargs: os.chmod(self.path, 0o600)):
+            changes.write(self.path, 'last', changes.fingerprint(self.path, 'file'))
+        self.assertEqual((group, os.stat(self.path).st_mode & 0o777), (0o600, 0o600))
+
     def test_undo_keeps_settings_that_were_made_private(self):
         changes.write(self.path, '{}')
         os.chmod(self.path, 0o644)

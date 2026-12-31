@@ -20,6 +20,7 @@ from bldlib import procs, store
 
 WRONG = 'a section that bld added to has another shape now.'
 LEFT_OUT = shutil.ignore_patterns('__pycache__', 'test', 'tests', '.git', '.gitignore')
+ACL = 'system.posix_acl_access'
 _UNCHECKED = object()  # None means the path must still be free.
 
 
@@ -161,12 +162,43 @@ def _changed(path, setup=False):
     return store.Refused('changed_now', f'{path} was changed by someone else a moment ago, so it was left as it is.' + (' Run bld setup again.' if setup else ''))
 
 
-def _replace(path, new, expected, setup=False):
+def _acl(path):
+    if hasattr(os, 'getxattr'):
+        try:
+            acl = bytearray(os.getxattr(path, ACL))
+            # Linux puts owner, mask and others in the first and last two eight-byte entries. Keep them closed until chmod.
+            acl[6] = acl[-14] = acl[-6] = 0
+            return acl
+        except OSError as error:
+            if error.errno not in (errno.ENODATA, errno.ENOTSUP):
+                raise
+
+
+def _replace(path, new, expected, setup=False, allowed=None):
     """Put `new` at a path, or nothing for None, if the file there still is the expected one. A save in the last moment keeps a name beside it."""
-    if expected is _UNCHECKED:
+    def swap():
+        mode, applied = allowed, None
+        ready, access = os.stat(new), _acl(new)
+        while True:
+            if os.path.exists(path):
+                previous = _acl(path)
+                now = os.stat(path)
+                mode &= now.st_mode
+                if ready.st_gid != now.st_gid or previous and previous != access:
+                    mode &= 0o700
+                elif access and not previous:  # A named user need not belong to the group.
+                    mode &= 0o707 | (now.st_mode & 7) << 3
+            if mode == applied:
+                break
+            os.chmod(new, mode)
+            applied = mode
         os.replace(new, path)
+
+    if expected is _UNCHECKED:
+        swap()
         return
     if expected is None:
+        os.chmod(new, allowed)
         try:
             os.link(new, path)
             os.unlink(new)
@@ -174,7 +206,7 @@ def _replace(path, new, expected, setup=False):
             if os.path.lexists(path):
                 os.unlink(new)
                 raise _changed(path, setup) from None
-            os.replace(new, path)
+            swap()
         return
     old = f'{path}.bld-new-{secrets.token_hex(8)}'
     with contextlib.suppress(OSError):  # Not every disk can give a file two names.
@@ -184,7 +216,7 @@ def _replace(path, new, expected, setup=False):
             if one and os.path.lexists(one):
                 os.unlink(one)
         raise _changed(path, setup)
-    os.replace(new, path) if new else os.unlink(path)
+    swap() if new else os.unlink(path)
     if os.path.lexists(old) and fingerprint(old, 'file') == expected:
         os.unlink(old)
 
@@ -192,6 +224,7 @@ def _replace(path, new, expected, setup=False):
 def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False):
     current = os.stat(path) if os.path.exists(path) else None
     original = os.stat(source) if source else current
+    access = _acl(source or path) if original else None
     mode = original.st_mode & 0o777 if original else 0o600
     if current:
         mode &= current.st_mode
@@ -199,13 +232,18 @@ def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False):
         file.write(_bytes(source) if source else text.encode())
     if original:
         group = (current or original).st_gid
-        if os.stat(new).st_gid != group:
-            try:
+        if original.st_gid != group:
+            mode &= 0o700
+        try:
+            if os.stat(new).st_gid != group:
                 os.chown(new, -1, group)
-            except OSError:
-                mode &= ~0o070
-    os.chmod(new, mode)
-    _replace(path, new, expected, setup)
+            if access:
+                os.setxattr(new, ACL, access)
+            elif _acl(new):
+                os.removexattr(new, ACL)
+        except OSError:
+            mode &= 0o700
+    _replace(path, new, expected, setup, mode)
 
 
 def copy(source, path, expected=_UNCHECKED):

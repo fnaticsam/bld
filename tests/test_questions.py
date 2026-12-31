@@ -48,6 +48,7 @@ class Answers(unittest.TestCase):
                        (KEYS[0], BODY, time.time()))
             card, = questions.cards(db)
             self.assertEqual((card['lane'], card.get('lane_id'), card.get('session_id')), ('garden', lanes.feed(db)['lanes'][1]['id'], KEYS[0]))
+            self.assertNotIn('session_id', far._work({'do': 'cards', 'args': ['cards'], 'text': ''})['cards'][0])
 
     def test_like_named_projects_match_their_places_only_here(self):
         with mock.patch.dict(os.environ, BLD_HOME=tempfile.mkdtemp()), mock.patch.object(lanes, '_claude_sessions', return_value=[]), store.notebook() as db:

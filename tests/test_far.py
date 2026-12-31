@@ -16,6 +16,13 @@ class Far(unittest.TestCase):
         far.permit(None, 'studio-mac', CODE)
         self.assertEqual(self.said(seal.make(CODE, 'join', [], KEY.hex(), time.time())), 'joined')
 
+    def test_leaving_removes_only_temporary_files(self):
+        old, new = far._path() + '.bld-new', far._path() + '.bld-new-0123456789abcdef'
+        os.mkdir(old)
+        changes.write(new, 'left')
+        far._save(None)
+        self.assertEqual((os.path.isdir(old), os.path.exists(new)), (True, False))
+
     def said(self, data, door=None):
         try:
             return next(iter(door() if door else far._serve(data)), '')

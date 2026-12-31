@@ -103,6 +103,14 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
         before = db.execute('SELECT id FROM messages WHERE repeat_key = ?', (repeat_key,)).fetchone()
         if before:
             return before['id']
+    if sender == 'lane' and reply_to:
+        first = db.execute("SELECT from_session FROM messages WHERE id = ? AND sender = 'lane' AND from_lane = ? AND to_lane = ? "
+                           "AND state IN ('read', 'answered', 'unknown')", (reply_to, to_lane, from_lane)).fetchone()
+        if not first:
+            raise Refused('no_message', f'{_label(db, to_lane)} sent you no message with that id. Copy the id from the first line of its message.')
+        chat = db.execute("SELECT * FROM sessions WHERE id = ? AND lane != ? AND state != 'ended'", (first['from_session'], to_lane)).fetchone()
+        if chat and procs.alive(chat['pid'], chat['started']):
+            to_lane, to_session = chat['lane'], chat['id']
     now, lane, source = time.time(), _lane(db, to_lane), source or {}
     if lane is None:
         raise Refused('no_lane', 'That lane does not exist. See the names with: bld lanes')
@@ -112,10 +120,9 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
         raise Refused('no_text', 'The message is empty. Write its text after the lane or the id.')
     if sender == 'lane':
         if from_lane == to_lane:
+            if reply_to:
+                raise Refused('own_lane', 'The chat that wrote to you is now in your lane. Answer here in the chat.')
             raise Refused('own_lane', 'That is your own lane. Choose another one from: bld lanes')
-        if reply_to and not db.execute("SELECT 1 FROM messages WHERE id = ? AND sender = 'lane' AND from_lane = ? AND to_lane = ? "
-                                       "AND state IN ('read', 'answered', 'unknown')", (reply_to, to_lane, from_lane)).fetchone():
-            raise Refused('no_message', f'{name} sent you no message with that id. Copy the id from the first line of its message.')
         for full, who in ((_full_lane(db, from_lane), 'This lane has'), (_full_pair(db, from_lane, to_lane), f'This lane and {name} together have')):
             if full:
                 raise Refused('limit', f'{who} sent {MOST} messages in {WITHIN // 60} minutes, which is the limit. '

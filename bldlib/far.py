@@ -101,9 +101,13 @@ def _save(main):
     try:
         if main:
             return changes.write(_path(), json.dumps(main))
-        for one in (_path(), _path() + '.bld-new'):  # What a write that failed left has the code or the key too.
-            with contextlib.suppress(FileNotFoundError):
-                changes.clear(one)
+        with contextlib.suppress(FileNotFoundError):
+            changes.clear(_path())
+        with contextlib.suppress(FileNotFoundError), os.scandir(store.home()) as entries:  # A failed write can leave the code or the key too.
+            for entry in entries:
+                if re.fullmatch(r'main\.json\.bld-new(-[0-9a-f]{16})?', entry.name) and entry.is_file(follow_symlinks=False):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(entry.path)
         store.out = not store.force(_path(), gone=True)  # For `main.word` too, which went before.
         shutil.rmtree(os.path.join(store.home(), 'seals'), ignore_errors=True)
     except OSError:
@@ -350,7 +354,12 @@ def _work(asked):
     if do == 'terminal' and not caller.for_main:
         with store.notebook() as db:
             return terminal.cards(db, looks=True)
-    return _entry(owner.window if do in ('terminal', 'send') or args[0] == 'status' else questions.for_window, args, text)
+    said = _entry(owner.window if do in ('terminal', 'send') or args[0] == 'status' else questions.for_window, args, text)
+    if do == 'cards':  # Before _only_looks, only a chat that has ended says terminal.
+        for card in said.get('cards', ()):
+            if card['delivery'] == 'terminal':
+                card.pop('session_id', None)
+    return said
 
 
 def _never(asked, said):

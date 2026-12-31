@@ -37,11 +37,12 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 - `live(db, lane_id) -> Row|None`: its running session, newest first, checked with `procs.alive`.
 - `label(row) -> str`: the short name to show.
 - `register(db, provider, session_id, pid, folder, name=None, transcript=None, tmux=None, port=None) -> lane id`.
-- `feed(db) -> dict`: the lane list for the window.
+- `feed(db) -> dict`: the lane list for the window. Only the local lane list includes the project's folder as `repo`.
 - hook steps `on_start`, `on_busy`, `on_idle`, `on_end`.
 - `bld lanes --json` prints a bare list: `[{'id', 'name', 'agent', 'state', 'folder', 'lasting', 'port', 'stuck'}]`, and `'session_id', 'pid'` for a session whose process is known and still the registered one (`feed` has both too). The window opens a Claude chat only when `pid` and `session_id` both match Claude's own record and that process still has the start time in the record. `messages --json` and `health --json` print an object with `"v": 1`. The window reads all three, so a change of form needs a change there first.
 
 `messages`:
+- Messages still waiting (`waiting` or `woken`) follow the chat named in `to_session`. Those without one stay with the lane. A reply goes to the lane that wrote unless the chat that wrote is still running in another lane. Then the reply goes to that chat in its new lane.
 - `save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None, needs_reply=False, from_lane=None, from_session=None, item=None, source=None, note=None, repeat_key=None) -> id`, inside the caller's `write`. `source` is `{'lane','session','writer'}` for a forward. It checks length, limits and whether the message can wait. The same `repeat_key` returns the first id.
 - `wake(db, message_id) -> dict` after the commit: `{'state', 'reason'}`. For Claude Code it does nothing but look (the waiter sees the notebook within a second); for Pi Durable it calls `ultimate.wake(db, message_id)`.
 - `take(db, session_row, route) -> str|None`: claims everything waiting for this session that fits and returns the finished text. Used by the hooks and `read`. For Pi Durable lanes nothing is claimed: `ultimate.collect` returns each unread message until `taken` records it.
@@ -52,6 +53,8 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 `labels`: `finished(row, lane_name, asked=None) -> str`: header and label by `sender`, every line quoted, hidden characters shown as marks. `LIMIT = 9900` UTF-16 units for hook output and ordinary messages. An owner answer over that limit stays queued for `bld read`. The hook gives a notice and can deliver later messages. Where a long message leaves no room for the notice, the notice comes at the next hook with room for it.
 
 `questions`: `cards(db) -> list`, `answer(db, item_id, revision, key, choices, words, actor) -> dict`, `open_items(db, session) -> list`. An answer is stored once and goes to the session that asked as an `owner_answer` message. bld accepts up to 8,000 characters per comment and 16 KiB of UTF-8 across the comments, with a limit of 65,536 UTF-16 units for the rendered message. The window counts the whole answer, including its questions, chosen labels and comments, against its 16 KiB limit, so it stops before bld does.
+
+A question card names the lane in `lane_id` and the chat in `session_id`. A card sent to another computer leaves out `session_id` if the chat has ended. When the chat moves, the open question's revision changes. An approval counts only in the lane the owner saw.
 
 `owner`: `tell(db, session, text, actor, key, source=None, note=None) -> dict`.
 `caller`: `allowed() -> bool`: whether this call comes from bld's own window server, started by bld's own service. Asked before anything that stores an owner's words.

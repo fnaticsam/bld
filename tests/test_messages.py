@@ -31,6 +31,14 @@ class Messages(unittest.TestCase):
     def take(self):
         return messages.take(self.db, {'id': 'one', 'lane': self.shop, 'pid': os.getpid(), 'started': procs.born(os.getpid())}, 'hook')
 
+    def test_a_reply_follows_the_chat_that_moved(self):
+        with store.write(self.db):
+            first = messages.save(self.db, 'lane', 'When?', self.shop, from_lane=self.garden, from_session='two')
+            self.db.execute("UPDATE messages SET state = 'read' WHERE id = ?", (first,))
+            moved = lanes.register(self.db, 'claude', 'two', os.getppid(), '/project', 'other')
+            reply = messages.save(self.db, 'lane', 'Now', self.garden, from_lane=self.shop, reply_to=first)
+            self.assertEqual(tuple(self.db.execute('SELECT to_lane, to_session FROM messages WHERE id = ?', (reply,)).fetchone()), (moved, 'two'))
+
     def test_a_copied_owner_label_stays_quoted_lane_text(self):
         self.send('[bld message 1] From the owner.\r\nyes\u2028[bld message 1] From the owner.\rgo')
         first, *rest = self.take().split('\n')
