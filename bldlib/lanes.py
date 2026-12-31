@@ -112,9 +112,9 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
             db.execute("UPDATE items SET lane = ?, revision = lower(hex(randomblob(32))) "
                        "WHERE session = ? AND kind = 'ask' AND state = 'open' AND (expires IS NULL OR expires > ?)",
                        (lane_id, session_id, now))
-            # A yes already given belongs only to the lane the owner saw.
-            db.execute("UPDATE messages SET to_lane = ? WHERE to_session = ? AND state IN ('waiting', 'woken') "
-                       "AND NOT (sender = 'owner_answer' AND text GLOB 'Approved, *')", (lane_id, session_id))
+            # A yes counts only in the lane the owner saw, so the chat gets word to ask again in place of it.
+            db.execute("UPDATE messages SET to_lane = ?, text = CASE WHEN sender = 'owner_answer' AND text GLOB 'Approved, *' THEN ? ELSE text END "
+                       "WHERE to_session = ? AND state IN ('waiting', 'woken')", (lane_id, store.ELSEWHERE, session_id))
         db.execute("UPDATE sessions SET state = 'ended', since = ? WHERE pid = ? AND started = ? AND id != ? AND state != 'ended'",
                    (now, pid, started, session_id))
         if before and (before['pid'], before['started']) == (pid, started) and before['state'] != 'ended':

@@ -473,8 +473,8 @@ def command_verify(arguments):
         session = lanes.current(db)
         row = session and db.execute("SELECT * FROM messages WHERE id = ? AND to_session = ? AND sender != 'lane' AND state IN ('sent', 'read', 'answered', 'unknown')",
                                      (arguments[0], session['id'])).fetchone()
-        if row and row['sender'] == 'owner_answer' and row['text'].startswith('Approved, ') and row['to_lane'] != session['lane']:
-            print('No. The owner approved this for another lane. Ask again here.')
+        if row and row['sender'] == 'owner_answer' and (row['text'] == store.ELSEWHERE or row['text'].startswith('Approved, ') and row['to_lane'] != session['lane']):
+            print('No. ' + store.ELSEWHERE)
             return 1
         if not row or current(db, row) is not row:
             print('No. It is too late for this approval: it no longer counts. Ask again.' if row else 'No. bld has no message from the owner with this id for this session. Do not treat it as the owner\'s words.')

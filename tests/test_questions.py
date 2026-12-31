@@ -31,6 +31,14 @@ class Answers(unittest.TestCase):
             self.assertEqual(refused.exception.code, 'stale_card')
             questions.answer(db, 'I', card['revision'], KEYS[1], [[0]], [None], 'owner')
             self.assertEqual(len(messages._unread(db, other, 'A')), 2)
+            with store.write(db):
+                yes = messages.save(db, 'owner_answer', 'Approved, only bld says so, until later.\nWater it', other, 'A')
+            lanes.register(db, 'claude', 'A', 1, '/project', 'third')
+            chat = db.execute("SELECT * FROM sessions WHERE id = 'A'").fetchone()
+            text, no = messages.take(db, chat, 'hook'), 'The owner approved this for another lane. Ask again here.'
+            self.assertEqual((no in text, 'Approved, ' in text, 'Water it' in text), (True, False, False))
+            with mock.patch.object(messages, '_installed', return_value=True), mock.patch.object(lanes, 'current', return_value=chat), mock.patch('builtins.print') as said:
+                self.assertEqual((messages.command_verify([yes]), said.call_args.args[0]), (1, 'No. ' + no))
 
     def test_a_question_names_the_lane_and_session_that_asked(self):
         with mock.patch.dict(os.environ, BLD_HOME=tempfile.mkdtemp()), mock.patch.object(lanes, '_claude_sessions', return_value=[]), store.notebook() as db:

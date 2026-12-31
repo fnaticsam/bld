@@ -3,10 +3,10 @@
 ## Setup and removal
 
 - **Files.** The program uses Python’s standard library. It stores its code and data in `~/.bld` by default. Setup shows each file it changes elsewhere and backs up existing files.
-- **Temporary names.** If you save settings just as bld replaces them, look beside the file for your edit under the original name followed by `.bld-new-` and a random suffix.
+- **Temporary names.** If you save settings just as bld replaces them, look beside the file for your edit under the original name followed by `.bld-new-` and a random suffix. An edit in the last instant before the swap can still be lost. If a write breaks off, bld leaves its own `.bld-new-` file there, closed to other users. You can delete it.
 - **Undo.** Run `bld undo` in your own terminal. It restores unchanged files byte for byte. If you edited settings after setup, it removes only what bld added. The window’s files stay in `~/.bld` until you delete them. While undo runs, `bld start` refuses. Try again when undo is done. If you edited a whole file that bld created, [check what undo leaves in place](help.md#setup-and-undo).
-- **Sessions.** Undo ends sessions in bld’s terminals. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
-- **Agent access.** An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
+- **Sessions.** Undo ends sessions in bld’s terminals. If you open another pane in a lane’s terminal while undo runs, that pane ends too. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
+- **Agent access.** An agent started inside a session, as the same user, can act as that session: it can read its messages and verify its approvals. An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
 
 ## Telemetry
 

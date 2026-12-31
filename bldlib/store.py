@@ -19,6 +19,7 @@ VERSION = 1
 MESSAGE_LIFE = 14 * 86400
 KEEP = 30 * 86400
 ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+ELSEWHERE = 'The owner approved this for another lane. Ask again here.'
 
 SCHEMA = '''
 CREATE TABLE lanes (
