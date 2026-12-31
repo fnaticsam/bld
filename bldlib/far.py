@@ -103,11 +103,14 @@ def _save(main):
             return changes.write(_path(), json.dumps(main))
         with contextlib.suppress(FileNotFoundError):
             changes.clear(_path())
-        with contextlib.suppress(FileNotFoundError), os.scandir(store.home()) as entries:  # A failed write can leave the code or the key too.
-            for entry in entries:
-                if re.fullmatch(r'main\.json\.bld-new(-[0-9a-f]{16})?', entry.name) and entry.is_file(follow_symlinks=False):
-                    with contextlib.suppress(FileNotFoundError):
-                        os.unlink(entry.path)
+        names = ['main.json.bld-new']
+        with contextlib.suppress(FileNotFoundError, PermissionError):  # A folder can let through and still not be listed.
+            names = os.listdir(store.home())
+        for name in names:  # A failed write can leave the code or the key too.
+            left = os.path.join(store.home(), name)
+            if re.fullmatch(r'main\.json\.bld-new(-[0-9a-f]{16})?', name) and os.path.isfile(left) and not os.path.islink(left):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(left)
         store.out = not store.force(_path(), gone=True)  # For `main.word` too, which went before.
         shutil.rmtree(os.path.join(store.home(), 'seals'), ignore_errors=True)
     except OSError:
