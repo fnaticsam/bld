@@ -26,6 +26,15 @@ class Owner(unittest.TestCase):
     def answer(self, key=1):
         return terminal.answer(self.db, 'i', 'permission', self.revision, 'l', SESSION, ME, KEY % key, '{"answer":"yes"}')
 
+    def test_terminal_only_cards_and_tool_summaries_keep_the_lane(self):
+        body = store.as_json({'card': {'terminal_only': 'quotes', 'tool': 'Bash'}, 'held': False})
+        with mock.patch.object(caller, 'who', return_value=None):
+            for kind, group in (('permission', 'permissions'), ('question', 'in_terminal')):
+                self.db.execute("UPDATE items SET kind = ?, body = ?", (kind, body))
+                card, = terminal.cards(self.db)[group]
+                with self.subTest(group=group):
+                    self.assertEqual((card.get('lane'), card['session']), ('l', SESSION))
+
     def test_only_the_window_and_only_while_switched_on(self):
         calls = [self.answer, lambda: owner.tell(self.db, SESSION, 'Hello', ME, KEY % 2)]
         with mock.patch.object(caller, '_window', return_value=False):

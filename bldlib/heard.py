@@ -128,7 +128,7 @@ ANSWERED = fields(lane=name(), at=when, answers=many(fields(question=words(), se
 WAITS = {'id': word, 'session': like(UUID), 'revision': word, 'opened': when}  # What all that waits in a terminal has.
 CHOICES = many(fields(label=words(least=1), description=perhaps(words(), ''), preview=perhaps(words(), '')), 64, 1)
 WAITING = {
-    'in_terminal': fields(**WAITS, terminal_only=perhaps(word, 'unknown')),
+    'in_terminal': fields(**WAITS, lane=perhaps(word), terminal_only=perhaps(word, 'unknown')),
     'prompts': fields(**WAITS, lane=word, questions=many(fields(header=words(), question=words(), multiSelect=yes, options=CHOICES), 64, 1)),
     'permissions': fields(**WAITS, lane=word, tool=words(200), folder=empty_or(words()), fields=empty_or(many(fields(name=words(), text=words()), 100)), terminal_only=empty_or(perhaps(word, 'unknown')),
                           helper=perhaps(name()), held=yes, warning=always(None), warning_known=always(False), blocks_at=always(None))}
@@ -171,6 +171,11 @@ def cards(here, said):
             shown = None
         if shown and (not shown['revision'] or shown['approval'] and not same(shown, card)):  # What was hidden cannot be approved.
             shown['delivery'] = 'terminal'
+        if shown:
+            if lane := perhaps(word)(card.get('lane_id')):
+                shown['lane_id'] = f'{here}:{lane}'
+            if session := perhaps(like(UUID))(card.get('session_id')):
+                shown['session_id'] = session
         found.setdefault(about['qid'], {**about, 'host': here, **shown} if shown else about)
     return list(found.values())
 
@@ -182,7 +187,7 @@ def _waits(kind, card):
         shown = perhaps(WAITING[kind])(given)
         if shown:
             return shown, None if same(shown, given) else 'hidden_text'
-    return fields(**WAITS)(card), 'too_long'
+    return fields(**WAITS, lane=perhaps(word))(card), 'too_long'
 
 
 def waiting(here, said, sessions, showed, cut=()):
@@ -195,8 +200,8 @@ def waiting(here, said, sessions, showed, cut=()):
             elif shown['session'] not in sessions:
                 continue
             shown['host'] = here
-            if 'lane' in shown:
-                shown['lane'] = f'{here}:{shown["lane"]}'
+            if lane := shown.pop('lane', None):
+                shown['lane'] = f'{here}:{lane}'
             if why:  # Nobody can say yes to what was hidden.
                 report['in_terminal'].append(bare(shown, why))
             else:
@@ -207,7 +212,7 @@ def waiting(here, said, sessions, showed, cut=()):
 
 def bare(card, why):
     """What waits, without its text: its own terminal must answer it."""
-    return {**{key: card[key] for key in ('id', 'host', 'session', 'revision', 'opened')}, 'terminal_only': why}
+    return {**{key: card[key] for key in ('id', 'host', 'session', 'revision', 'opened', 'lane') if key in card}, 'terminal_only': why}
 
 
 def answered(here, said):

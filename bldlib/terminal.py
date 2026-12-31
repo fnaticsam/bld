@@ -599,17 +599,17 @@ def cards(db, looks=False):
                     'withdrawn': 'gone'}.get(now, 'unknown')})
             continue
         body = json.loads(row['body'])
-        card, about = body['card'], {'id': row['id'], 'host': host, 'session': row['session'],
+        card, about = body['card'], {'id': row['id'], 'host': host, 'session': row['session'], 'lane': row['lane'],
                                      'revision': row['revision'], 'opened': store.stamp(row['created'])}
         if row['kind'] == 'question':
             if card['terminal_only']:
                 report['in_terminal'].append({**about, 'terminal_only': card['terminal_only']})
             else:
-                report['prompts'].append({**about, 'lane': row['lane'], 'questions': card['questions']})
+                report['prompts'].append({**about, 'questions': card['questions']})
         elif not (seen or looks):  # A command can hold private text. Only the window shows it.
             report['permissions'].append({**about, 'tool': card['tool']})
         elif _drawn(row, body):
             report['permissions'].append({
-                **about, **card, 'lane': row['lane'], 'warning': None, 'warning_known': False, 'blocks_at': None,
+                **about, **card, 'warning': None, 'warning_known': False, 'blocks_at': None,
                 **({'helper': body['helper'], 'held': body['held'] and not card['terminal_only']} if body['helper'] else {})})
     return report

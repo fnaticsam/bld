@@ -409,7 +409,7 @@ def feed(db, limit=3):
     for lane, session, state, title, stuck, process in _all(db, _claude_sessions(limit), ultimates=False):
         row = {'id': lane['id'], 'host': host, 'project': lane['project'], 'name': label(lane), 'agent': lane['provider'], 'state': state,
                'task': title if title != lane['name'] else None, 'last_activity': store.stamp(session['seen'] if session else lane['seen']),
-               'workers': None, **process}
+               'workers': None, 'repo': lane['folder'], **process}
         if session:
             row['questions'] = db.execute("SELECT count(*) FROM items WHERE session = ? AND state = 'open' AND kind != 'permission'",
                                           (session['id'],)).fetchone()[0]

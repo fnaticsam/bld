@@ -497,6 +497,10 @@ class Computers(unittest.TestCase):
         for given, shown in (('not_allowed', 'not_allowed'), ('a_new_word', 'a_new_word'), ('a \u202e', 'unknown'), (['x'], 'unknown'), (None, None)):
             got = heard.cards('garden-box', {'cards': [{**card, 'terminal_only': given}]})[0], heard.QUESTION_STATE({'state': 'open', 'terminal_only': given})
             self.assertEqual([one['terminal_only'] for one in got], [shown] * 2)
+        self.assertTrue({'lane_id', 'session_id'}.isdisjoint(got[0]))
+        card.update(lane_id='l-1', session_id='00000000-0000-4000-8000-000000000001')
+        shown, = heard.cards('garden-box', {'cards': [card]})
+        self.assertEqual((shown.get('lane_id'), shown.get('session_id')), ('garden-box:l-1', card['session_id']))
 
     def test_a_name_that_the_window_reads_as_empty_costs_only_its_own_lane(self):
         rows = heard.lanes('garden-box', {'lanes': [{'id': 'l-1', 'name': '\ufeff'}, {'id': 'l-2', 'name': '\ufeffbeds'}]})
@@ -510,6 +514,7 @@ class Computers(unittest.TestCase):
             self.assertEqual([(one['id'], one['fields'], one['terminal_only']) for one in got], [('i', None, 'too_long')])
         got = heard.waiting('garden-box', {'prompts': [{**card, 'questions': 7}, {**card, 'id': 7}]}, {card['session']}, {})
         self.assertEqual([(one['id'], one['terminal_only']) for one in got['in_terminal']], [('i', 'too_long')])
+        self.assertEqual(got['in_terminal'][0].get('lane'), 'garden-box:l-1')
 
     def test_nothing_that_waits_vanishes_when_there_are_too_many_lanes(self):
         rows = [{'id': f'l-{at}', 'name': 'beds', 'state': 'waiting' if at == 119 else 'idle', 'session_id': f'{at:08d}-0000-0000-0000-000000000000'} for at in range(120)]

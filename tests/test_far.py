@@ -210,6 +210,13 @@ class Far(unittest.TestCase):
                 self.assertEqual(far._serve(seal.make(KEY, 'bye', [], '', time.time())), {'bye': told})
             self.assertEqual((far.state(), self.db.execute('SELECT state FROM messages').fetchone()[0]), (None, left))  # Out in both cases.
 
+    def test_a_question_keeps_its_lane_when_main_can_only_look(self):
+        from bldlib import heard
+        card = {'id': 'i', 'host': 'h', 'lane': 'l', 'session': ONE, 'revision': 'r', 'opened': store.stamp(time.time())}
+        said = far._only_looks({'prompts': [card], 'permissions': [], 'in_terminal': []})
+        shown, = heard.waiting('box', said, {ONE}, set())['in_terminal']
+        self.assertEqual((shown.get('lane'), shown['session']), ('box:l', ONE))
+
     def test_without_the_yes_a_permission_request_shows_what_it_asks_and_takes_no_answer(self):
         self.lane()
         body = store.as_json({'card': {'tool': 'Bash', 'folder': '/shop', 'fields': [{'name': 'command', 'text': 'ls'}], 'terminal_only': None}, 'held': False, 'helper': None})

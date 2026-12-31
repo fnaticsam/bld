@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-from bldlib import caller, changes, chat, lanes, owner, procs, questions, seal, store, terminal
+from bldlib import caller, changes, chat, heard, lanes, owner, procs, questions, seal, store, terminal
 from bldlib.store import Refused
 
 CODE_LIFE = 3600
@@ -316,6 +316,8 @@ def _list():
         for one in asking:
             one.start()
         found = lanes.feed(db, 1)
+        for lane in found['lanes']:
+            lane.pop('repo', None)
     for one in asking:  # Main waits two seconds for all of this, and one that hangs must not hide the others.
         one.join(max(0, began + 1 - time.monotonic()))
     return {**found, 'ultimates': [{'id': row['id'], 'name': lanes.label(row), 'state': states.get(row['id'], 'unknown') if row['id'] in live else 'offline'}
@@ -328,8 +330,7 @@ def _only_looks(said):
         if card.get('delivery', 'terminal') != 'terminal':  # One that is, stays so with the owner's yes too.
             card.update(delivery='terminal', terminal_only='not_allowed')
     if 'in_terminal' in said:
-        said['in_terminal'] += [{**{name: one[name] for name in ('id', 'host', 'session', 'revision', 'opened')}, 'terminal_only': 'not_allowed'}
-                                for one in said['prompts']]
+        said['in_terminal'] += [heard.bare(one, 'not_allowed') for one in said['prompts']]
         said['prompts'] = []
         for card in said['permissions']:  # The owner agreed to looking, so what is asked stays.
             card['terminal_only'] = card['terminal_only'] or 'not_allowed'

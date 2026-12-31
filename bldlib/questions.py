@@ -429,6 +429,7 @@ def _card(row, lane, reachable):
     approval = body['approval'] and {'categories': [body['approval']['kind']], 'action': _declared(body['approval'])}
     # The id keeps the computer's first name. `host` is its name now, as in the lane list, or the window finds no lane for the card.
     return {'qid': _qid(row, lane['host']), 'host': lanes._host_now(), 'lane': lanes.label(lane), 'tmux': None,
+            'lane_id': row['lane'], 'session_id': row['session'],
             'opened_at': store.stamp(row['created']), 'delivery': 'ready' if reachable else 'terminal', 'revision': row['revision'],
             'truncated': False, 'comments': True, 'prototype': None, 'approval': approval, 'questions': questions}
 

@@ -13,6 +13,25 @@ BODY = ('{"context":"","approval":null,"questions":[{"question":"Now?","multiSel
 
 
 class Answers(unittest.TestCase):
+    def test_a_question_names_the_lane_and_session_that_asked(self):
+        with mock.patch.dict(os.environ, BLD_HOME=tempfile.mkdtemp()), mock.patch.object(lanes, '_claude_sessions', return_value=[]), store.notebook() as db:
+            for lane in ('a', 'b'):
+                lanes._save_lane(db, lane, 'claude', 'garden', '/' + lane, True)
+            db.execute("INSERT INTO items (id, revision, kind, lane, session, body, state, created) VALUES ('I', 'R', 'ask', 'b', ?, ?, 'open', ?)",
+                       (KEYS[0], BODY, time.time()))
+            card, = questions.cards(db)
+            self.assertEqual((card['lane'], card.get('lane_id'), card.get('session_id')), ('garden', lanes.feed(db)['lanes'][1]['id'], KEYS[0]))
+
+    def test_like_named_projects_match_their_places_only_here(self):
+        with mock.patch.dict(os.environ, BLD_HOME=tempfile.mkdtemp()), mock.patch.object(lanes, '_claude_sessions', return_value=[]), store.notebook() as db:
+            projects = [{'folder': folder, 'port': None} for folder in ('/a/shop', '/b/shop')]
+            for place in setup._places(projects, []):
+                lanes._save_lane(db, place['id'], 'claude', 'garden', place['repo'], True)
+            rows = lanes.feed(db)['lanes']
+            self.assertEqual({row['id']: row.get('repo') for row in rows}, {'shop': '/a/shop', 'shop-1': '/b/shop'})
+            self.assertEqual([row['project'] for row in rows], ['shop', 'shop'])
+            self.assertTrue(all('repo' not in row for row in far._list()['lanes'] + heard.lanes('box', {'lanes': rows})))
+
     def test_long_answer_survives_the_window_and_lane_delivery(self):
         words = ['~' * 8000, '~' * 8000, '😀' * 96]
         item = 'A' * 26
