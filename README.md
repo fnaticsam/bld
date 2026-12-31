@@ -34,7 +34,7 @@ cd bld
 ./bld setup
 ```
 
-Choose your projects in the browser. Keep the terminal open. Setup shows every change there before you approve it. It installs the [window](https://github.com/fnaticsam/bld-window) and starts it as a service. Run `bld undo` to stop it and restore your settings. It names the two folders that it leaves.
+Choose your projects in the browser. Keep the terminal open. Setup shows every change there before you approve it. It installs the [window](https://github.com/fnaticsam/bld-window) and starts it as a service. Run `bld undo` to stop it and restore your settings. It asks before it deletes the window’s chats. It leaves the folders `window` and `project` and what pnpm downloaded, and names those it finds.
 
 [Connect your phone and try your first question](docs/start.md). On a Mac, run `bld phone add` and enter the code on your phone.
 

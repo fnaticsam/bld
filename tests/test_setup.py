@@ -138,6 +138,21 @@ class Guards(unittest.TestCase):
             changes.copy(self.path, self.path + '.bare')
         self.assertEqual((os.getxattr(self.path + '.closed', 'user.note'), [name for name in os.listdir(self.folder.name) if '.bld-new-' in name]), (b'mine', []))
 
+    def test_mac_refuses_to_replace_settings_with_an_access_list(self):
+        path = self.path + ' with\n 0: everyone deny write'
+        changes.write(path, '{}')
+        change = {'kind': 'json', 'path': path, 'value': [[['port'], 4750]]}
+        line = b'-rw-------@ 1 owner staff 2 Dec 31 12:00 ' + os.fsencode(path) + b'\n'
+        with unittest.mock.patch.object(changes.procs, 'MAC', True), unittest.mock.patch.object(subprocess, 'check_output') as look:
+            look.return_value = line + b' 0: everyone deny write\n'
+            with self.assertRaisesRegex(store.Refused, 'access list.*') as said:
+                changes.finish(change, {'paths': {}})
+            self.assertIn(path, str(said.exception))
+            look.return_value = line
+            changes.finish(change, {'paths': {}})
+            look.side_effect = OSError()
+            self.assertRaises(store.Refused, changes.finish, change, {'paths': {}})
+
     def test_settings_keep_their_access_list(self):
         key = 'system.posix_acl_access'
         acl = bytes.fromhex('02000000 01000600ffffffff 02000400') + os.getuid().to_bytes(4, 'little')
@@ -179,6 +194,23 @@ class Guards(unittest.TestCase):
         with unittest.mock.patch.object(changes, 'remember', lambda _: changes.write(self.path, '{"mine": 1}')), self.assertRaises(store.Refused) as refused:
             changes.make(change, log)
         self.assertEqual((refused.exception.code, changes.read_json(self.path)), ('changed_now', {'mine': 1}))
+
+    def test_undo_names_the_versions_of_itself_that_pnpm_keeps_and_deletes_none(self):
+        base = os.path.realpath(self.folder.name)
+        for name, more, mac in ('.local/share/pnpm', {}, False), ('Library/pnpm', {}, True), ('data/pnpm', {'XDG_DATA_HOME': base + '/data'}, False), ('own', {'PNPM_HOME': base + '/own'}, False):
+            kept = os.path.join(base, name, 'package-manager-store')
+            for there in False, True:
+                if there:
+                    os.makedirs(kept)
+                    changes.write(kept + '/pnpm', 'x' * 2000)
+                os.makedirs(os.environ['BLD_HOME'], 0o700, exist_ok=True)  # The undo before took it.
+                changes.remember({**changes.journal(), 'made': ['setup.json']})
+                with unittest.mock.patch.object(setup, '_only_owner'), unittest.mock.patch.object(setup, '_yes', return_value=True), unittest.mock.patch.object(services, 'MAC', mac), \
+                        unittest.mock.patch.object(services, 'run', return_value=services.run('true')), unittest.mock.patch.dict(os.environ, {'TMUX': '', 'HOME': base, 'PNPM_HOME': '', 'XDG_DATA_HOME': '', **more}), \
+                        unittest.mock.patch.object(lanes, '_lasting', return_value={}), unittest.mock.patch.object(services, 'main_process', return_value=0), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(setup.command_undo([]), 0)
+                self.assertEqual(f'{kept}.' in out.getvalue(), there, (name, out.getvalue()))
+            self.assertTrue(os.path.isfile(kept + '/pnpm'))
 
     def test_undo_deletes_only_what_the_journal_says_bld_made(self):
         home = os.environ['BLD_HOME']

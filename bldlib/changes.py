@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import time
@@ -462,6 +463,18 @@ def finish(change, log):
         change['text'], change['after'] = text, hashlib.sha256(text.encode()).hexdigest()
         if change['now'] is None and not text:
             change['after'] = None
+    if procs.MAC and kind == 'json' and change['now'] != change['after'] and not os.path.islink(path) and os.path.isfile(path):
+        try:
+            listing = subprocess.check_output(['/bin/ls', '-lde', path], stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            listing = b''
+        header, found, entries = listing.partition(b' ' + os.fsencode(path) + b'\n')
+        name = shlex.quote(path)
+        if not found or not re.match(rb'-[rwxstST-]{9}[+@ ]', header):
+            raise unclear(path, f'bld could not check the access list. Check with ls -le {name}, then run the same command again.')
+        if entries or header[10:11] == b'+':
+            raise unclear(path, f'replacing this file would remove its access list. Look with ls -le {name}. '
+                                f'If the list is not needed, remove it with chmod -N {name}, then run the same command again.')
     if kind in ('link', 'folder') and change['now'] not in (None, change['after'], entry and entry['after']):
         raise store.Refused('in_the_way', f'{path}: something else already has this name. Move it away.')
     return change

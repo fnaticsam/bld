@@ -38,7 +38,7 @@ Use the first of these that you have.
 - **It ends your run.** Finish or hand out the work that can go on before you call it. The answer arrives as your next input.
 - **A new card usually replaces your open one.** Put everything that still needs an answer in it.
 
-**`bld ask` (Claude Code in a bld lane).** Write the round to a JSON file in the project folder, then run `bld ask < FILE` alone. `bld ask --help` shows the form.
+**`bld ask` (Claude Code in a bld lane).** Write the round to a new JSON file in the project folder, under a name that nothing there has, then run `bld ask < FILE` alone. `bld ask --help` shows the form.
 - `context` holds the bold line and the bullets, at most 1,600 characters. Each entry in `questions` holds one `question` that ends with a question mark.
 - Each question has two to four `options`, each with a `label`, one sentence in `description`, and `"recommended": true` on your pick. Only one pick per question, unless several may be chosen: then set `"multiSelect": true`.
 - A look goes in an option's `picture`: the `path` of a PNG, JPEG or WebP file, and `alt` text. There is no text sketch.

@@ -2370,6 +2370,12 @@ def _pnpm_cache():
     return chosen if os.path.isabs(chosen) else os.path.join(os.environ.get('XDG_CACHE_HOME') or usual, 'pnpm')
 
 
+def _pnpm_versions():
+    """Where pnpm 12 keeps the version of itself that the window asks for. `pnpm store path` does not name it."""
+    usual = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), 'Library' if services.MAC else '.local/share'), 'pnpm')
+    return os.path.join(os.environ.get('PNPM_HOME') or usual, 'package-manager-store')
+
+
 def _program():
     """This bld by its full path, for a line to copy: its link can be gone, and then the program too."""
     return _in_home('program/bld') if os.path.isfile(_in_home('program/bld')) else os.path.join(_source(), 'bld')
@@ -2798,6 +2804,8 @@ def _undo(held, alone=False):
     if downloads:
         left.append(f"pnpm keeps what it downloaded, for the window and for others. Other projects may share that, so bld leaves it: {' and '.join(downloads)}. "
                     'To delete what no project uses any more, run: pnpm store prune')
+    if os.path.isdir(versions := _pnpm_versions()):
+        left.append(f'pnpm keeps other versions of itself in {_line(versions)}. Other projects may use them, so bld leaves them. pnpm gets one again when a project needs it.')
     store.stopped = '\n'.join(['Undo is nearly finished. Run it again from the folder that bld came in: ./bld undo', *notes, *left])
     for name in LAST:
         closed = [folder for folder, _, _ in os.walk(_in_home(name)) if not os.access(folder, os.W_OK | os.X_OK)]
