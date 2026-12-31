@@ -202,6 +202,11 @@ def _revision(item, session, body):
     return hashlib.sha256(store.as_json([item, session, body]).encode()).hexdigest()
 
 
+def _same_session(db, session, pid, started, lane):
+    return db.execute("SELECT 1 FROM sessions WHERE id = ? AND pid = ? AND started = ? AND lane = ? AND state != 'ended'",
+                      (session, pid, started, lane)).fetchone() is not None
+
+
 def _hand_over(db, item, lane, kind, body):
     """From now on only its terminal can answer this helper. False when an answer came first."""
     card = body['card']
@@ -290,7 +295,7 @@ def _beside(event, kind, card, helper=None):
         def front():
             """What stays the same while the dialog is open. Another's can be in front of a workflow step's."""
             if held:
-                return lanes._record(parent).get('sessionId')
+                return lanes._record(parent, lane['started'] if procs.MAC else None).get('sessionId')
             now = _dialog(lane['pid'], lane['id'], kinds)
             return now if helper is None or now is None else True
 
@@ -320,8 +325,7 @@ def _beside(event, kind, card, helper=None):
             if os.getppid() != parent or front() != since:
                 return False
             if held:
-                return db.execute("SELECT 1 FROM sessions WHERE id = ? AND pid = ? AND started = ? AND lane = ? AND state != 'ended'",
-                                  (lane['id'], parent, lane['started'], lane['lane'])).fetchone() is not None
+                return _same_session(db, lane['id'], parent, lane['started'], lane['lane'])
             # While a helper's dialog waits too, Claude Code's record can stay the same. Only the chat file tells then.
             grown, seen = size() != seen, size()
             return not grown or _decided(body) is None
@@ -347,6 +351,9 @@ def _beside(event, kind, card, helper=None):
                     _say_where(here or ())
                 row = db.execute('SELECT state, revision, body FROM items WHERE id = ?', (item,)).fetchone()
                 if held and (let_go() or row is None or (row['revision'], row['body']) != (revision, text)):
+                    if not is_open():
+                        over = 'ended'
+                        return None
                     if _hand_over(db, item, lane, kind, body):
                         settled = True
                         return None
@@ -356,6 +363,12 @@ def _beside(event, kind, card, helper=None):
                 if answer is None:
                     over = 'withdrawn'  # The dialog is still open, but only its terminal can answer it now.
                     return None
+                if held and procs.MAC:  # While waiting we used the start time that lanes.current checked.
+                    try:
+                        if not procs.alive(parent, lane['started']):
+                            return None
+                    except OSError:
+                        return None
                 if not is_open():
                     return None
                 settled = True
@@ -545,7 +558,11 @@ def standing(db, row):
     if row['state'] == 'open':
         if alive:
             body = json.loads(row['body'])
-            final = _decided(body) if body['held'] and body['card']['terminal_only'] else None
+            if body['held'] and body['card']['terminal_only']:
+                if _same_session(db, row['session'], row['hook_pid'], row['hook_started'], row['lane']):
+                    final = _decided(body)
+                else:
+                    final = 'ended'
         else:  # Its hook was stopped before it could say how this ended.
             session = db.execute('SELECT pid, started FROM sessions WHERE id = ?', (row['session'],)).fetchone()
             final = 'withdrawn' if session and procs.alive(session['pid'], session['started']) else 'ended'

@@ -215,23 +215,24 @@ def _ours(event, provider):
     return provider == 'claude' and not event.get('agent_id') and os.environ.get('CLAUDE_CODE_ENTRYPOINT', 'cli') == 'cli'
 
 
-def _began_as(pid, written):
+def _began_as(pid, written, started=None):
     """Whether a process has the start time in Claude Code's record: what `ps` says on a Mac, the second half of ours on Linux."""
-    return (procs.born(pid) or '').rpartition('-')[2] == ' '.join(written.split())  # `ps` puts two spaces before a day of one digit.
+    if started is None:
+        started = procs.born(pid)
+    return (started or '').rpartition('-')[2] == ' '.join(written.split())  # `ps` puts two spaces before a day of one digit.
 
 
 def _record_file(pid):
     return os.path.join(_setup('claude') or os.path.join(_account(), '.claude'), 'sessions', f'{pid}.json')
 
 
-def _record(pid):
+def _record(pid, started=None):
     """What Claude Code wrote about this process of its own. No environment says where to look: an agent can start a process with any."""
-    path = _record_file(pid)
     for again in (True, False):
         try:
-            with open(path, encoding='utf-8') as file:
+            with open(_record_file(pid), encoding='utf-8') as file:
                 found = json.load(file)
-            if found['pid'] == pid and _began_as(pid, found['procStart']):
+            if found['pid'] == pid and _began_as(pid, found['procStart'], started):
                 return found
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass

@@ -114,14 +114,23 @@ class Owner(unittest.TestCase):
         for path in ('agent-one.jsonl', 'agent-two.jsonl', 'workflows/agent-step.jsonl'):
             (folder / path).touch()
         terminal._listened(now=True)
-        yes, keep = {'decision': {'behavior': 'allow'}}, ('one', 'two', 'step', 'dialog', 'once')
+        yes, keep = {'decision': {'behavior': 'allow'}}, ('one', 'two', 'step', 'dialog', 'once', 'settings')
+        handovers = 'changed', 'handed', 'relocated'
 
         def wait(seconds):
             if seconds == 0.05:
                 return record.write_text(good) if case == 'once' else None
             rows = self.db.execute("SELECT id, revision FROM items WHERE session = ? AND state = 'open' ORDER BY rowid", (session,)).fetchall()
+            if case in handovers:
+                if case == 'changed':
+                    record.write_text(good.replace(session, 'next'))
+                with self.assertRaises(store.Refused):
+                    terminal.answer(self.db, rows[-1][0], 'permission', rows[-1][1], 'other', session, ME, store.new_id(), '{"answer":"yes"}')
+                return
             if case == 'two' and len(rows) == 1:
                 self.assertEqual(terminal.on_permission(dict(event, agent_id='two'), 'claude'), yes)
+            if case in ('settings', 'unreadable'):
+                terminal.lanes._record_file.side_effect = [OSError(), record if case == 'settings' else OSError()]
             if case in ('record', 'resume', 'broken', 'once'):
                 record.write_text('{' if case in ('broken', 'once') else good.replace(session, 'next'))
             if case in ('resume', 'moved'):
@@ -137,7 +146,7 @@ class Owner(unittest.TestCase):
             if case == 'claimed':
                 record.write_text(good.replace(session, 'next'))
             return answer
-        for case in keep + ('resume', 'claimed', 'record', 'moved', 'ended', 'missing', 'broken'):
+        for case in keep + ('resume', 'claimed', 'record', 'moved', 'ended', 'missing', 'broken', 'unreadable') + handovers:
             session = store.new_id()
             lane = terminal.lanes.register(self.db, 'claude', session, pid, '/shop')
             good = json.dumps(dict(pid=pid, procStart=procs.born(pid).rpartition('-')[2], sessionId=session, status='waiting', waitingFor='permission prompt', statusUpdatedAt=1))
@@ -146,6 +155,35 @@ class Owner(unittest.TestCase):
             with self.subTest(case=case), mock.patch.object(terminal.lanes, '_record_file', return_value=record), mock.patch.object(time, 'sleep', wait), \
                     mock.patch.object(terminal, '_claim', claimed), mock.patch.object(terminal.signal, 'signal'):
                 self.assertEqual(terminal.on_permission(event, 'claude'), yes if case in keep else None)
+                if case in handovers:
+                    row = self.db.execute('SELECT * FROM items WHERE session = ?', (session,)).fetchone()
+                    if case != 'changed':
+                        self.assertEqual(terminal.standing(self.db, row), 'open')
+                        terminal.lanes.register(self.db, 'claude', 'next', pid, '/shop')
+                        if case == 'relocated':
+                            terminal.lanes.register(self.db, 'claude', session, os.getpid(), '/shop')
+                    self.assertEqual(terminal.standing(self.db, row), 'withdrawn')
+
+    def test_a_held_helper_does_not_run_ps_each_second_on_a_mac(self):
+        pid, record, looks = os.getppid(), terminal.Path(store.home()) / 'record', []
+
+        def wait(seconds):
+            if seconds == 1:
+                looks.append(ps.call_count)
+                self.assertLessEqual(len(looks), 2)
+                if len(looks) == 2:
+                    item, revision = self.db.execute("SELECT id, revision FROM items WHERE session = 'chat'").fetchone()
+                    terminal.answer(self.db, item, 'permission', revision, lane, 'chat', ME, store.new_id(), '{"answer":"yes"}')
+                    ps.return_value = 'later'
+        with mock.patch.multiple(procs, MAC=True, ancestors=lambda: [pid]), mock.patch.object(procs, '_ps', return_value='then') as ps, \
+                mock.patch.object(terminal.lanes, '_record_file', return_value=record), mock.patch.object(time, 'sleep', wait), mock.patch.object(terminal.signal, 'signal'):
+            lane = terminal.lanes.register(self.db, 'claude', 'chat', pid, '/shop')
+            record.write_text(json.dumps(dict(pid=pid, procStart='then', sessionId='chat')))
+            terminal._listened(now=True)
+            event = dict(session_id='chat', tool_name='Read', tool_input={})
+            helper = dict(held=True, name='one', transcript=str(record))
+            self.assertIsNone(terminal._beside(event, 'permission', {'terminal_only': None}, helper))
+            self.assertEqual(looks, [looks[0], looks[0]])
 
     def test_a_question_that_no_phone_can_show_goes_back_only_when_a_phone_would_have_had_it(self):
         def ask(question, *labels):
