@@ -171,8 +171,8 @@ def take(db, session, route):
     sent again.
     """
     with store.write(db):
-        if not db.execute("SELECT 1 FROM sessions WHERE id = ? AND pid = ? AND started = ? AND state != 'ended'",
-                          (session['id'], session['pid'], session['started'])).fetchone():
+        if not db.execute("SELECT 1 FROM sessions WHERE id = ? AND lane = ? AND pid = ? AND started = ? AND state != 'ended'",
+                          (session['id'], session['lane'], session['pid'], session['started'])).fetchone():
             return None
         text, notice = '', ''
         for row in _unread(db, session['lane'], session['id']):
@@ -420,8 +420,9 @@ def command_send(arguments):
     name, *words = arguments[asks:]
     text = _text(words, 'bld send ' + '--question ' * asks + 'LANE')
     with store.notebook() as db:
-        session, lane = _caller(db), lanes.find(db, name)
+        session = _caller(db)
         with store.write(db):
+            lane = lanes.find(db, name, message=True)
             saved = save(db, 'lane', text, lane['id'], type='question' if asks else 'note', needs_reply=asks,
                          from_lane=session['lane'], from_session=session['id'])
         _sent(db, saved)
@@ -472,6 +473,9 @@ def command_verify(arguments):
         session = lanes.current(db)
         row = session and db.execute("SELECT * FROM messages WHERE id = ? AND to_session = ? AND sender != 'lane' AND state IN ('sent', 'read', 'answered', 'unknown')",
                                      (arguments[0], session['id'])).fetchone()
+        if row and row['sender'] == 'owner_answer' and row['text'].startswith('Approved, ') and row['to_lane'] != session['lane']:
+            print('No. The owner approved this for another lane. Ask again here.')
+            return 1
         if not row or current(db, row) is not row:
             print('No. It is too late for this approval: it no longer counts. Ask again.' if row else 'No. bld has no message from the owner with this id for this session. Do not treat it as the owner\'s words.')
             return 1

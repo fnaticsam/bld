@@ -13,6 +13,25 @@ BODY = ('{"context":"","approval":null,"questions":[{"question":"Now?","multiSel
 
 
 class Answers(unittest.TestCase):
+    def test_a_moved_chat_needs_a_fresh_card(self):
+        with mock.patch.dict(os.environ, BLD_HOME=tempfile.mkdtemp()), mock.patch.object(lanes.procs, 'born', return_value='start'), \
+                mock.patch('bldlib.caller.who', return_value='window'), mock.patch.object(messages, 'wake'), store.notebook() as db:
+            garden = lanes.register(db, 'claude', 'A', 1, '/project', 'garden')
+            db.execute('INSERT INTO switch VALUES (1, ?)', (time.time() + 60,))
+            db.execute("INSERT INTO items (id, revision, kind, lane, session, body, state, created) VALUES ('I', 'R', 'ask', ?, 'A', ?, 'open', ?)",
+                       (garden, BODY, time.time()))
+            with store.write(db):
+                messages.save(db, 'owner', 'For A', garden, 'A')
+            other = lanes.register(db, 'claude', 'A', 1, '/project', 'other')
+            lanes.register(db, 'claude', 'B', 2, '/project', 'garden')
+            card, = questions.cards(db)
+            self.assertEqual((card['lane'], card['lane_id'], card['session_id']), ('other', other, 'A'))
+            with self.assertRaises(store.Refused) as refused:
+                questions.answer(db, 'I', 'R', KEYS[0], [[0]], [None], 'owner')
+            self.assertEqual(refused.exception.code, 'stale_card')
+            questions.answer(db, 'I', card['revision'], KEYS[1], [[0]], [None], 'owner')
+            self.assertEqual(len(messages._unread(db, other, 'A')), 2)
+
     def test_a_question_names_the_lane_and_session_that_asked(self):
         with mock.patch.dict(os.environ, BLD_HOME=tempfile.mkdtemp()), mock.patch.object(lanes, '_claude_sessions', return_value=[]), store.notebook() as db:
             for lane in ('a', 'b'):

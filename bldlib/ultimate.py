@@ -208,8 +208,10 @@ def command_lane_message(arguments):
             row = db.execute('SELECT * FROM messages WHERE id = ? AND to_lane = ?', (first, lane)).fetchone()
             if row and row['sender'] != 'lane':
                 raise store.Refused('from_owner', 'That message is from the owner, who reads your answer in this chat. Write it here.')
-            if row and to in (messages.sender_name(db, row), messages._title(db, row['from_lane'])):
+            if row and to in (row['from_lane'], messages.sender_name(db, row), messages._title(db, row['from_lane'])):
                 to = row['from_lane']  # Two lanes can have one name. An answer goes to the one that wrote.
-            saved = messages.save(db, 'lane', asked['text'], lanes.find(db, to)['id'], type='result' if first else 'note', reply_to=first,
+            else:
+                to = lanes.find(db, to, message=True)['id']
+            saved = messages.save(db, 'lane', asked['text'], to, type='result' if first else 'note', reply_to=first,
                                   from_lane=lane, from_session=session, repeat_key=f"{session}:{asked['key']}")
         messages._sent(db, saved)

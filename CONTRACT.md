@@ -33,7 +33,7 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 
 `lanes`:
 - `current(db) -> Row|None`: the live session row the calling process belongs to, found by walking up its parents to a registered pid with the same start time. `CLAUDE_CODE_SESSION_ID`, when set, must agree, else None.
-- `find(db, name) -> Row`: the lane for a name or id as a person or agent writes it. Refuses `no_lane` and `several_lanes` (and lists them).
+- `find(db, name, *, message=False) -> Row`: an exact id wins unless `message=True`, when a name matching another lane's id requires a choice using `id:<lane id>`. Refuses `no_lane` and `several_lanes` (and lists them).
 - `live(db, lane_id) -> Row|None`: its running session, newest first, checked with `procs.alive`.
 - `label(row) -> str`: the short name to show.
 - `register(db, provider, session_id, pid, folder, name=None, transcript=None, tmux=None, port=None) -> lane id`.

@@ -108,6 +108,13 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
             if _taken(db, lane_id, session_id, pid, started):
                 raise store.Refused('lane_runs', 'Another session holds that lane. Close it first.')
         _save_lane(db, lane_id, provider, name, folder, lasting, port)
+        if before and before['lane'] != lane_id:
+            db.execute("UPDATE items SET lane = ?, revision = lower(hex(randomblob(32))) "
+                       "WHERE session = ? AND kind = 'ask' AND state = 'open' AND (expires IS NULL OR expires > ?)",
+                       (lane_id, session_id, now))
+            # A yes already given belongs only to the lane the owner saw.
+            db.execute("UPDATE messages SET to_lane = ? WHERE to_session = ? AND state IN ('waiting', 'woken') "
+                       "AND NOT (sender = 'owner_answer' AND text GLOB 'Approved, *')", (lane_id, session_id))
         db.execute("UPDATE sessions SET state = 'ended', since = ? WHERE pid = ? AND started = ? AND id != ? AND state != 'ended'",
                    (now, pid, started, session_id))
         if before and (before['pid'], before['started']) == (pid, started) and before['state'] != 'ended':
@@ -143,12 +150,19 @@ def live(db, lane_id):
     return None
 
 
-def find(db, name):
-    exact = db.execute('SELECT * FROM lanes WHERE id = ?', (name,)).fetchone()
-    if exact:
+def find(db, name, *, message=False):
+    explicit = message and re.fullmatch('id:l-[0-9a-f]{16}', name)
+    exact = db.execute('SELECT * FROM lanes WHERE id = ?', (name[3:] if explicit else name,)).fetchone()
+    if exact and (not message or explicit):
         return exact
     rows = [row for row in db.execute('SELECT * FROM lanes WHERE name = ? ORDER BY created', (name,)).fetchall()
-            if row['lasting'] or live(db, row['id'])]
+            if not explicit and (row['lasting'] or live(db, row['id']))]
+    if exact:
+        others = [row for row in rows if row['id'] != name]
+        if not others:
+            return exact
+        listed = '\n'.join(f'  id:{row["id"]}  {label(row)} in {store.shown(row["folder"])}' for row in [exact, *others])
+        raise store.Refused('several_lanes', f'"{name}" names one lane and is the id of another. Choose a destination from this list:\n{listed}')
     if not rows:
         raise store.Refused('no_lane', f'There is no lane "{store.shown(name)}". See them all with: bld lanes')
     if len(rows) > 1:
@@ -244,8 +258,8 @@ def _record(pid, started=None):
 def _started_as(db, pid):
     """The Claude Code lane that `bld start` opened for this process. A name in the environment proves nothing: any agent can set one."""
     for one in [pid, *procs.ancestors(pid)]:
-        row = db.execute('SELECT * FROM starts WHERE pid = ?', (one,)).fetchone()
-        if row and procs.alive(one, row['started']):
+        row = db.execute('SELECT * FROM starts WHERE pid = ? AND started = ?', (one, procs.born(one))).fetchone()
+        if row:
             return db.execute("SELECT * FROM lanes WHERE id = ? AND provider = 'claude'", (row['lane'],)).fetchone()
     return None
 
