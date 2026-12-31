@@ -4,12 +4,14 @@ A change is a dict: `path`, `kind` ('json', 'file', 'link' or 'folder') and `val
 else the text, the link's target or the folder to copy. The journal, `setup.json`, remembers each path with its backup.
 """
 import contextlib
+import decimal
 import errno
 import fcntl
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -18,6 +20,7 @@ from bldlib import procs, store
 
 WRONG = 'a section that bld added to has another shape now.'
 LEFT_OUT = shutil.ignore_patterns('__pycache__', 'test', 'tests', '.git', '.gitignore')
+_UNCHECKED = object()  # None means the path must still be free.
 
 
 # Reading settings
@@ -26,7 +29,20 @@ def unclear(path, why):
     return store.Refused('unclear_settings', f'{path}: {why}')
 
 
-def read_json(path):
+class _Number(decimal.Decimal):
+    def __new__(cls, text):
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+
+def _settings_text(settings, indent):
+    # A lone surrogate cannot occur in validated settings. Only numbers get this marker.
+    text = json.dumps(settings, ensure_ascii=False, allow_nan=False, indent=indent, default=lambda number: '\ud800' + number.text)
+    return re.sub('"\ud800([-+0-9.eE]+)"', r'\1', text)
+
+
+def read_json(path, exact=False):
     """The settings in a file, {} when there is none. Refuses what a plain reader hides: a name that stands there twice."""
     def once(pairs):
         names = [name for name, _ in pairs]
@@ -38,7 +54,7 @@ def read_json(path):
     whole = path.endswith('/.ultimate/settings.json') or os.path.realpath(os.path.dirname(path)) == os.path.realpath(store.home())
     try:
         with open(path, encoding='utf-8', opener=store.no_wait) as file:
-            value = json.load(file, object_pairs_hook=once)
+            value = json.load(file, object_pairs_hook=once, parse_float=_Number if exact else float, parse_int=_Number if exact else int)
     except FileNotFoundError:
         return {}
     except json.JSONDecodeError as error:
@@ -46,7 +62,7 @@ def read_json(path):
     except (OSError, UnicodeDecodeError, RecursionError):
         raise unclear(path, f'it cannot be read. Look at it with: ls -l {path}')
     try:
-        json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+        json.dumps(value, ensure_ascii=False, allow_nan=False, default=str).encode()
     except ValueError:
         raise unclear(path, 'it holds a number that is too large or not a number, or half of a character like \\ud800. Correct that value.')
     if not isinstance(value, dict):
@@ -141,10 +157,60 @@ def clear(path):
         os.unlink(path)
 
 
-def copy(source, path):
+def _changed(path, setup=False):
+    return store.Refused('changed_now', f'{path} was changed by someone else a moment ago, so it was left as it is.' + (' Run bld setup again.' if setup else ''))
+
+
+def _replace(path, new, expected, setup=False):
+    """Put `new` at a path, or nothing for None, if the file there still is the expected one. A save in the last moment keeps a name beside it."""
+    if expected is _UNCHECKED:
+        os.replace(new, path)
+        return
+    if expected is None:
+        try:
+            os.link(new, path)
+            os.unlink(new)
+        except OSError:
+            if os.path.lexists(path):
+                os.unlink(new)
+                raise _changed(path, setup) from None
+            os.replace(new, path)
+        return
+    old = f'{path}.bld-new-{secrets.token_hex(8)}'
+    with contextlib.suppress(OSError):  # Not every disk can give a file two names.
+        os.link(path, old, follow_symlinks=False)
+    if fingerprint(path, 'file') != expected:
+        for one in (old, new):
+            if one and os.path.lexists(one):
+                os.unlink(one)
+        raise _changed(path, setup)
+    os.replace(new, path) if new else os.unlink(path)
+    if os.path.lexists(old) and fingerprint(old, 'file') == expected:
+        os.unlink(old)
+
+
+def _file(new, path, source=None, text=None, expected=_UNCHECKED, setup=False):
+    current = os.stat(path) if os.path.exists(path) else None
+    original = os.stat(source) if source else current
+    mode = original.st_mode & 0o777 if original else 0o600
+    if current:
+        mode &= current.st_mode
+    with open(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode & 0o600), 'wb') as file:
+        file.write(_bytes(source) if source else text.encode())
+    if original:
+        group = (current or original).st_gid
+        if os.stat(new).st_gid != group:
+            try:
+                os.chown(new, -1, group)
+            except OSError:
+                mode &= ~0o070
+    os.chmod(new, mode)
+    _replace(path, new, expected, setup)
+
+
+def copy(source, path, expected=_UNCHECKED):
     """Put a copy of a file, link or folder at a path, whole or not at all."""
-    new = f'{path}.bld-new'
-    clear(new)
+    new = f'{path}.bld-new-{secrets.token_hex(8)}'
     if os.path.islink(source):
         os.symlink(os.readlink(source), new)
     elif os.path.isdir(source):
@@ -154,22 +220,16 @@ def copy(source, path):
                 if not os.path.islink(one):
                     os.chmod(one, os.stat(one).st_mode & 0o755 | 0o600)
     else:
-        os.close(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # Closed while it is written: settings can hold keys.
-        shutil.copy2(source, new)
+        return _file(new, path, source=source, expected=expected)
     if os.path.isdir(path) and not os.path.islink(path):
         clear(path)
     os.replace(new, path)
 
 
-def write(path, text):
+def write(path, text, expected=_UNCHECKED, setup=False):
     """Replace a file's text and keep its mode. A new file is the owner's alone. Whether the disk confirmed it."""
-    mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o600
-    new = f'{path}.bld-new'
-    clear(new)
-    with open(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode), 'w', encoding='utf-8') as file:
-        file.write(text)
-    os.chmod(new, mode)
-    os.replace(new, path)
+    new = f'{path}.bld-new-{secrets.token_hex(8)}'
+    _file(new, path, text=text, expected=expected, setup=setup)
     return store.force(path)
 
 
@@ -318,7 +378,7 @@ def _ours(path, entry):
         return 'gone'  # A link has no part that could remain: whatever stands there now is the person's.
     if entry['kind'] == 'json':
         try:
-            if not any(_holds(read_json(path), keys, item) for keys, item in entry['value']):
+            if not any(_holds(read_json(path, exact=True), keys, item) for keys, item in entry['value']):
                 return 'gone'
         except (TypeError, AttributeError, ValueError):
             raise unclear(path, WRONG)
@@ -343,13 +403,13 @@ def finish(change, log):
             same = entry and _ours(path, entry) == 'same'
             lost = same and unusable(path, entry)  # From another text than the one that was copied, what the owner had would go.
             base = _saved(entry) if same and not lost else path
-            settings = read_json(base) if base else {}
+            settings = read_json(base, exact=True) if base else {}
             old = _bytes(base).decode() if base and os.path.exists(base) else ''
             missing = [one for one in value if not _holds(settings, *one)]
             for keys, item in missing:
                 _add(settings, keys, item)
             indent = re.match(r'\s*\{\s*?\n([ \t]+)"', old)
-            text = json.dumps(settings, ensure_ascii=False, allow_nan=False, indent=indent.group(1) if indent else 2) + '\n' if missing else old
+            text = _settings_text(settings, indent.group(1) if indent else 2) + '\n' if missing else old
             change['value'] = [one for one in entry['value'] if one not in missing and _holds(settings, *one)] + missing if lost else missing
         change['text'], change['after'] = text, hashlib.sha256(text.encode()).hexdigest()
         if change['now'] is None and not text:
@@ -377,7 +437,7 @@ def make_folder(folder, log):
 def make(change, log):
     """Write one change, unless the file is no longer the one that the plan was made from and the person saw."""
     if fingerprint(change['path'], change['kind']) != change['now']:
-        raise store.Refused('changed_now', f'{change["path"]} was changed by someone else a moment ago, so it was left as it is. Run bld setup again.')
+        raise _changed(change['path'], setup=True)
     path, kind, entry = change['path'], change['kind'], log['paths'].get(change['path'])
     make_folder(os.path.dirname(path), log)
     state, name = entry and _ours(path, entry), None
@@ -410,7 +470,7 @@ def make(change, log):
         clear(path)
         os.symlink(change['value'], path)
     else:
-        write(path, change['text'])
+        write(path, change['text'], change['now'], setup=True)
 
 
 def led_away(path, entry):
@@ -456,7 +516,7 @@ def _copied(saved, path):
         return os.path.samefile(saved, path) if os.path.exists(path) else not os.path.lexists(path) and bool((os.link(saved, path), store.force(path, gone=True)))
     text = None if link else _bytes(saved)
     try:
-        made = os.symlink(os.readlink(saved), path) if link else os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        made = os.symlink(os.readlink(saved), path) if link else os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, os.stat(saved).st_mode & 0o600)
     except FileExistsError:  # An undo before this one can have made it.
         with contextlib.suppress(OSError):
             if fingerprint(path, 'file') == fingerprint(saved, 'file') and (os.path.islink(path) or not os.stat(path).st_mode & 0o077):
@@ -528,7 +588,8 @@ def _take(settings, before, keys, item):
     if len(keys) > 1:
         _take(settings[key], before.get(key), keys[1:], item)
     elif listed:
-        settings[key].remove(item)
+        items = settings[key]
+        del items[len(items) - 1 - items[::-1].index(item)]  # bld appends its own copy.
     elif key in before:
         settings[key] = before[key]
     else:
@@ -541,7 +602,7 @@ def _parted(path, entry, saved):
     """The settings without bld's part, and that part."""
     if os.stat(path).st_uid != os.getuid():
         raise unclear(path, 'it belongs to another user, so bld does not write there.')
-    settings, before = read_json(path), read_json(saved) if saved else {}
+    settings, before = read_json(path, exact=True), read_json(saved, exact=True) if saved else {}
     try:
         out = [one for at, one in enumerate(entry['value']) if one not in entry['value'][:at] and _holds(settings, *one)]
         for keys, item in out:
@@ -559,16 +620,14 @@ def _take_out(path, entry, saved):
     number, copied = 1, f'{path}.before-undo'
     while os.path.lexists(copied):
         number, copied = number + 1, f'{path}.before-undo-{number + 1}'
-    copy(path, copied)
-    if _bytes(path) != old:
-        clear(copied)
-        raise store.Refused('changed_now', f'{path} was changed by someone else a moment ago, so it was left as it is.')
+    copy(path, copied, None)
+    expected = hashlib.sha256(old).hexdigest()
     if settings or saved:
         indent = re.match(r'\s*\{\s*?\n([ \t]+)"', text)
-        write(path, json.dumps(settings, ensure_ascii=False, allow_nan=False, indent=indent.group(1) if indent else 2 if '\n' in text.strip() else None)
-              + '\n' * text.endswith('\n'))
+        write(path, _settings_text(settings, indent.group(1) if indent else 2 if '\n' in text.strip() else None)
+              + '\n' * text.endswith('\n'), expected)
     else:
-        clear(path)
+        _replace(path, None, expected)
     return f'{path} had changed since setup. bld took out only what it had added ({together(out)}). The file as it was just before is {copied}.'
 
 
@@ -602,8 +661,12 @@ def put_back(path, log, undo=False):
             raise
         return None, f'{error} bld left it. When it can be read again, take this out yourself: {together(entry["value"])}'
     if state == 'same':
-        copy(saved, path) if saved else clear(path)
-    clear(f'{path}.bld-new')  # What a write that was broken off left.
+        if entry['kind'] in ('link', 'folder'):
+            copy(saved, path) if saved else clear(path)
+        elif saved:
+            copy(saved, path, entry['after'])
+        else:
+            _replace(path, None, entry['after'])
     if note and (undo or state == 'left'):  # Undo can be stopped before it says this.
         log['kept'] = [*log.get('kept', []), note]
     del log['paths'][path]

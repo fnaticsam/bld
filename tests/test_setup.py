@@ -121,6 +121,22 @@ class Guards(unittest.TestCase):
             changes.make(change, log)
         self.assertEqual(changes.read_json(self.path), {'newer': 1})
 
+    def test_undo_keeps_settings_that_were_made_private(self):
+        changes.write(self.path, '{}')
+        os.chmod(self.path, 0o644)
+        log = changes.journal()
+        changes.make(changes.finish({'group': 'bld', 'kind': 'json', 'path': self.path, 'value': [[['port'], 4750]]}, log), log)
+        os.chmod(self.path, 0o600)
+        changes.put_back(self.path, log)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+    def test_a_save_while_setup_writes_its_notes_is_kept(self):
+        log = changes.journal()
+        change = changes.finish({'group': 'bld', 'kind': 'json', 'path': self.path, 'value': [[['port'], 4750]]}, log)
+        with unittest.mock.patch.object(changes, 'remember', lambda _: changes.write(self.path, '{"mine": 1}')), self.assertRaises(store.Refused) as refused:
+            changes.make(change, log)
+        self.assertEqual((refused.exception.code, changes.read_json(self.path)), ('changed_now', {'mine': 1}))
+
     def test_undo_deletes_only_what_the_journal_says_bld_made(self):
         home = os.environ['BLD_HOME']
         os.mkdir(home + '/pictures')
@@ -184,8 +200,8 @@ class Guards(unittest.TestCase):
                 if case == 'replaced':
                     os.rename(home, home + '-away'), os.mkdir(home, 0o700), copy(home + '-away/setup.json', home + '/setup.json'), changes.write(path, 'mine')
 
-            def copied(source, target):
-                copy(source, target)
+            def copied(source, target, *args):
+                copy(source, target, *args)
                 if case == 'changed meanwhile':
                     changes.write(settings, new)
             with unittest.mock.patch.dict(os.environ, BLD_HOME=home, HOME=base, ULTIMATE_USER_HOME=base, CLAUDE_CONFIG_DIR=base + '/.claude'), unittest.mock.patch.object(changes, 'copy', copied), \
@@ -2164,7 +2180,7 @@ class Guards(unittest.TestCase):
             changes.write(path + '.bld-new', 'half')
             with self.subTest((path, backup, again)):
                 said = undo()
-                self.assertEqual((changes._bytes(path), os.path.exists(path + '.bld-new')), (old.encode() if backup == 'good' else before, False))
+                self.assertEqual((changes._bytes(path), changes._bytes(path + '.bld-new')), (old.encode() if backup == 'good' else before, b'half'))
                 self.assertEqual(('as it was before bld' in said, f"bld's copy of {path} from before setup" in said, 'is lost.' in said, kept in said, os.path.lexists(kept)),
                                  (backup == 'good', *[backup != 'good'] * 2, *[backup not in ('good', 'gone')] * 2))
         for step in (changes, 'remove_empty_folders'), (setup, '_last_word'):  # Stopped with Ctrl-C near its end: the old port is said then, or by the next undo.
@@ -2425,7 +2441,7 @@ class Guards(unittest.TestCase):
                 with unittest.mock.patch.object(changes, '_copied', side_effect=OSError(28, 'full')):
                     self.assertIn('full', str(write('/3')))
                 self.assertTrue(all(changes._bytes(path).endswith(b'mine') for path in paths))
-                with unittest.mock.patch.object(changes, 'write', side_effect=lambda path, text, real=changes.write: real(path, text) if path not in paths else unittest.mock.Mock(side_effect=KeyboardInterrupt)()), \
+                with unittest.mock.patch.object(changes, 'write', side_effect=lambda path, text, *args, real=changes.write, **kw: real(path, text, *args, **kw) if path not in paths else unittest.mock.Mock(side_effect=KeyboardInterrupt)()), \
                         self.assertRaises(KeyboardInterrupt):
                     write('/3')  # Broken off between the copy and the file.
                 self.assertEqual((write('/3'), copies(), any(changes._bytes(path).endswith(b'mine') for path in paths)), (None, [['mine']] * len(paths), False))
