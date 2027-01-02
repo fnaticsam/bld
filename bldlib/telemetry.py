@@ -12,9 +12,9 @@ import time
 from bldlib import changes, services, store
 from bldlib.counter import ANSWERS_LIMIT
 
-EXPLAIN = ('Counts tokens, code and changes. To do that, it reads your agents’ chats on this computer. '
+EXPLAIN = ('Counts tokens, code and changes. To do that, it reads Claude Code and Codex chats, plus Gemini chats if selected in setup, on this computer. '
            'bld keeps numbers, project names and one-way hashes, no chat text, and nothing is sent away')
-PRIVACY = ('Telemetry reads your agents’ chats and projects on this computer. '
+PRIVACY = ('Telemetry reads Claude Code and Codex chats, plus Gemini chats if selected in setup, and projects on this computer. '
            'It keeps numbers, project names and one-way hashes, and sends nothing away.')
 SYSTEM = 'cockpit-system'
 GROUP = 'Telemetry'

@@ -1,10 +1,12 @@
 # Lanes of several computers in one window
 
-One computer has the window: the main one, called `studio-mac` here. Another one, `spare-box`, joins it. Then the window on your phone also shows the Claude Code lanes of `spare-box`: their state, chats, questions, permission requests and messages. Pi Durable agents there show their name, project and state only. For Codex, the window shows the lane’s state and lets you read its current chat, including earlier pages, while the lane runs. Start, write, answer and close it on the computer running Codex. Pictures stored in separate files stay there.
+One computer has the window: the main one, called `studio-mac` here. Another one, `spare-box`, joins it. Then the window on your phone also shows the Claude Code lanes of `spare-box`: their state, chats, questions, permission requests and messages. Pi Durable agents there show their name, project and state only. For Codex and Gemini CLI, the window shows the lane’s state and lets you read its current chat while it runs. Start, write, answer and close it on the computer running the lane. Pictures stored in separate files stay there.
 
-Both computers need bld 0.3.9 for this. If one runs 0.3.8, the window shows its lanes as before, without Codex.
+For Codex, both computers need bld 0.3.9 or later. For Gemini, both need 0.3.11 or later. Older versions still show the lanes they know.
 
-**Joined before this change?** Updating alone keeps Codex private. On the joined computer, run `bld join` again and agree to the new description to show Codex lanes and chats. This works even if you decline answers. Choose Codex in `bld setup` on that computer to start Codex lanes there.
+**Already joined?** Updating alone keeps Gemini private. Run `bld join` again on the joined computer and agree to share the chats. The same goes for Codex if you joined before 0.3.9. You can say no to answers and still share chats. Choose the agents in `bld setup` there to start their lanes.
+
+Gemini can change or remove earlier messages. To show the right pages, the window reads the whole chat, up to 8 MiB. For larger chats, read the messages in Gemini itself.
 
 Not yet possible from the window: starting or closing a lane on the other computer.
 

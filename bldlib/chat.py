@@ -5,7 +5,7 @@ import os
 import stat
 import zlib
 
-from bldlib import codex, heard, lanes, owner, procs, seal
+from bldlib import codex, gemini, heard, lanes, owner, procs, seal
 
 PIECE, MOST = 512 * 1024, 8 * 1024 * 1024
 
@@ -14,18 +14,22 @@ def _whole(value):
     return type(value) is int and value >= 0
 
 
-def read(db, text, allow_codex=False):
-    """Claude names a registered session. Codex names a lane and the thread it must still hold."""
+def read(db, text, allow_codex=False, allow_gemini=False):
+    """Claude names a registered session. Codex or Gemini names a lane and the thread it must still hold."""
     try:
         asked = json.loads(text)
     except (ValueError, RecursionError):
         asked = None
-    if isinstance(asked, dict) and ('codex' in asked or 'thread' in asked):
-        lane, thread = asked.get('codex'), asked.get('thread')
-        if not (allow_codex and isinstance(lane, str) and heard.WORD.fullmatch(lane) and
+    if isinstance(asked, dict) and ('thread' in asked or any(agent in asked for agent in lanes.READ_ONLY)):
+        agent = 'gemini' if 'gemini' in asked else 'codex'
+        lane, thread = asked.get(agent), asked.get('thread')
+        allowed = allow_gemini if agent == 'gemini' else allow_codex
+        if not (allowed and isinstance(lane, str) and heard.WORD.fullmatch(lane) and
                 isinstance(thread, str) and owner.SESSION.fullmatch(thread) and
-                asked.keys() <= {'codex', 'thread', 'before', 'length', 'after', 'identity'}):
+                asked.keys() <= {agent, 'thread', 'before', 'length', 'after', 'identity'}):
             return {'state': 'missing'}
+        if agent == 'gemini':
+            return gemini.read(db, lane, thread, _whole_chat)
         return codex.read(db, lane, thread, lambda file, about: _piece(file, asked, about))
     if not isinstance(asked, dict) or not isinstance(asked.get('session'), str) or not owner.SESSION.fullmatch(asked['session']):
         raise seal.MALFORMED
@@ -44,6 +48,12 @@ def read(db, text, allow_codex=False):
         return {'state': 'missing' if row['state'] == 'ended' else 'empty', **about}
     with file:
         return _piece(file, asked, about)
+
+
+def _whole_chat(file, about):
+    if os.fstat(file.fileno()).st_size > MOST:
+        return {'state': 'large'}
+    return _piece(file, {'length': MOST}, about)
 
 
 def _piece(file, asked, about):

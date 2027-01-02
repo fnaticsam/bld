@@ -314,7 +314,8 @@ def _collect(path, directory, stop):
         state, places, now, zone, lambda: time.monotonic() >= repo_until or stop_reading()),
          {'code': lambda state: repos.code(state, places, now, zone),
           'changes': lambda state: repos.changes(state, places, now, zone)})
-    scan('tokens.json', lambda state: tokens.read(state, projects, now, stop_reading),
+    scan('tokens.json', lambda state: tokens.read(state, projects, now, stop_reading,
+                                                'gemini' in _json(os.path.join(store.home(), 'settings.json'), ANSWERS_LIMIT).get('agents', [])),
          {'usage': lambda state: tokens.usage(state, projects, now, zone, COMPUTER)})
 
     if min(progress) < 100 and (not previous or previous.get('progress') is not None):

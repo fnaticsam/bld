@@ -9,6 +9,7 @@ import hashlib
 import re
 
 from bldlib import store
+from bldlib.lanes import READ_ONLY
 
 DAY, OLD = 86400, 60  # Seconds. After OLD without a reading a computer does not answer, after DAY its questions go.
 LANES = 100  # Of each computer.
@@ -114,7 +115,7 @@ def same(shown, said):
 
 word = like(WORD)
 STATE = perhaps(one_of('working', 'waiting', 'idle', 'offline'), 'unknown')
-LANE = fields(id=word, name=name(), agent=perhaps(one_of('claude', 'codex')), state=STATE, task=perhaps(name(240)), last_activity=perhaps(when), workers=always(None),
+LANE = fields(id=word, name=name(), agent=perhaps(one_of('claude', *READ_ONLY)), state=STATE, task=perhaps(name(240)), last_activity=perhaps(when), workers=always(None),
               session_id=perhaps(like(UUID)), thread_id=perhaps(like(UUID)), questions=perhaps(number(0, 999)), deaf_reason=perhaps(word), deaf_since=perhaps(when))
 ULTIMATE = fields(id=word, name=name(), agent=always('ultimate'), state=STATE, task=always(None), last_activity=always(None), workers=always(None))
 KIND_OF_PICTURE = one_of('image/png', 'image/jpeg', 'image/webp')
@@ -146,7 +147,7 @@ CHAT = fields(state=one_of('read', 'empty'), identity=like(re.compile('[ -~]{1,2
 def lanes(here, said):
     found = {}
     for row in [*those(LANE, said.get('lanes'), 1000), *those(ULTIMATE, said.get('ultimates'), 100)]:
-        if row.get('agent') == 'codex' and (row['session_id'] != row['thread_id'] or row['state'] == 'offline'):
+        if row.get('agent') in READ_ONLY and (row['session_id'] != row['thread_id'] or row['state'] == 'offline'):
             row.update(session_id=None, thread_id=None)
         found.setdefault(row['id'], {**row, 'id': f'{here}:{row["id"]}', 'host': here, 'project': f'computer/{here}'})
     return list(found.values())
@@ -156,7 +157,7 @@ def shortened(rows):
     """What is kept of a list. When it is too long, the lanes that wait for somebody stay in, and the sessions of the others are known."""
     if len(rows) > LANES:
         rows = sorted(rows, key=lambda row: row['state'] != 'waiting')
-    return {'lanes': rows[:LANES], 'more': len(rows[LANES:]), 'cut': [row['session_id'] for row in rows[LANES:] if row.get('session_id') and row.get('agent') != 'codex']}
+    return {'lanes': rows[:LANES], 'more': len(rows[LANES:]), 'cut': [row['session_id'] for row in rows[LANES:] if row.get('session_id') and row.get('agent') not in READ_ONLY]}
 
 
 def cards(here, said):
@@ -232,13 +233,13 @@ def picture(said, wanted):
     return {'type': KIND_OF_PICTURE(said.get('type')), 'data': base64.b64encode(need(hashlib.sha256(data).hexdigest() == wanted, data)).decode()}
 
 
-def chat(said, session, codex=False):
-    if said.get('state') in ('none', 'missing'):
+def chat(said, session, lead='claude'):
+    if said.get('state') in ('none', 'missing') or (lead == 'gemini' and said.get('state') == 'large'):
         return {'state': said['state']}
     shown = CHAT(said)
     need(shown['identity'].split(':')[0] == session)
     need(shown['state'] == 'empty' or None not in shown.values())
-    if codex and said.get('busy') is None:
+    if lead in READ_ONLY and said.get('busy') is None:
         shown['busy'] = None
     return shown if shown['state'] == 'read' else {key: shown[key] for key in ('state', 'identity', 'busy')}
 

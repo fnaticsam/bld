@@ -173,7 +173,7 @@ def telemetry_job(path):
 
 def telemetry_files(projects):
     small = _environment(projects)
-    for name in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+    for name in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME'):
         if os.environ.get(name):
             small[name] = os.path.abspath(os.environ[name])
     command = ['/usr/bin/env', '-i', *(f'{name}={value}' for name, value in small.items()),

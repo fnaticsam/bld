@@ -9,7 +9,7 @@ Use a Linux computer or Mac that stays on. Close your terminal and they keep wor
 - **Claude Code** works today.
 - **Pi Durable agents** come with bld. On the command line they are called `ultimate`.
 - **Codex** shows its state and current chat in the window, including on joined computers. Write in Codex itself.
-- **Gemini CLI** shows its state and current chat in the window, on the computer where bld runs. Write and answer in Gemini itself.
+- **Gemini CLI** shows its state and current chat in the window, including on [joined computers](docs/computers.md). Write and answer in Gemini itself.
 
 **Early version.** Nobody outside the project has audited its security. Read what setup shows you before you say yes.
 

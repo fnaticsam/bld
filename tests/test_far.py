@@ -413,6 +413,31 @@ class Far(unittest.TestCase):
             with mock.patch.object(threading.Thread, 'start', side_effect=RuntimeError):
                 self.assertEqual((store.force(there), far.forget()), (False, True))
 
+    def test_joined_gemini_shares_only_the_current_chat_after_consent(self):
+        from bldlib import gemini
+        home = os.path.realpath(self.home)
+        path = home + '/.gemini/tmp/project/chats/session.jsonl'
+        os.makedirs(os.path.dirname(path))
+        changes.write(path, store.as_json(dict(sessionId=ONE)) + '\n')
+        lanes._save_lane(self.db, 'garden', 'gemini', 'garden', home, True)
+        self.db.execute("INSERT INTO starts VALUES ('garden', 42, '42')")
+        def ask(do, text):
+            return far._serve(seal.make(KEY, do, [], text, time.time()))
+        def page(thread=ONE):
+            return ask('chat', store.as_json(dict(gemini='garden', thread=thread, length=1)))
+        with mock.patch.object(procs, 'born', str), mock.patch.multiple(lanes, _setup=lambda _: dict(home=home), _claude_sessions=lambda _: []):
+            gemini.observe(self.db.execute('SELECT * FROM starts').fetchone(), dict(session_id=ONE, transcript_path=path,
+                           hook_event_name='BeforeAgent', timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())), home)
+            far._save({k: v for k, v in far._load().items() if k != 'gemini'})
+            self.assertEqual((ask('list', 'codex gemini')['lanes'], page()), ([], {'state': 'missing'}))
+            far.permit(None, 'studio-mac')
+            row, = ask('list', 'codex gemini')['lanes']
+            self.assertEqual((row['thread_id'], row['state'], 'chat_file' in row, ask('list', 'codex')['lanes']), (ONE, 'working', False, []))
+            self.assertEqual((page()['start'], page(ONE[:-1] + '2')), (0, {'state': 'missing'}))
+            piece = chat._piece
+            with mock.patch.object(chat, '_piece', lambda *args: (piece(*args), changes.write(path, store.as_json(dict(sessionId=ONE, kind='subagent')) + '\n'))[0]):
+                self.assertEqual(page(), {'state': 'missing'})
+
     def test_codex_shows_only_the_chat_its_lane_holds(self):
         from bldlib import codex
         home = os.path.realpath(self.home)

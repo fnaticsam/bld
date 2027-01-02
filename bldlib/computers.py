@@ -392,8 +392,10 @@ def _everywhere(work, names, end=None, limit=LOOK):
 
 def _read_list(name, end, rests=True):
     of = _of(name)
-    said = _ask(name, 'list', text='codex', end=end, rests=rests, of=of)
-    kept = {'of': of, 'at': time.time(), **heard.shortened(heard.lanes(name, said))}
+    # 0.3.9 sends Codex only for the exact word. Ask for Gemini once the peer advertises it.
+    agents = 'codex gemini' if _last(name, 'list').get('gemini') else 'codex'
+    said = _ask(name, 'list', text=agents, end=end, rests=rests, of=of)
+    kept = {'of': of, 'at': time.time(), 'gemini': said.get('gemini') is True, **heard.shortened(heard.lanes(name, said))}
     _keep(kept, 'last', name + '.list')
     _shown(name, 'sessions', kept['of'], _sessions(kept))
     return kept
@@ -447,7 +449,7 @@ def cards(own):
 
 
 def _sessions(kept):
-    return {row['session_id'] for row in kept.get('lanes', []) if row.get('session_id') and row.get('agent') != 'codex'} | set(kept.get('cut', []))
+    return {row['session_id'] for row in kept.get('lanes', []) if row.get('session_id') and row.get('agent') not in lanes.READ_ONLY} | set(kept.get('cut', []))
 
 
 def _waiting(name, end):
@@ -804,27 +806,27 @@ def command_chat(arguments):
         return 2
     if given.get('file'):
         reply = {'why': 'EACCES'}  # Files go over plain ssh, not this way.
-    elif given.get('worker') or given.get('lead') not in ('claude', 'codex'):
+    elif given.get('worker') or given.get('lead') not in ('claude', *lanes.READ_ONLY):
         reply = {'state': 'missing'}
     else:
         kept = _last(name, 'list')
         listed = next((row for row in kept.get('lanes', []) if row['id'] == lane), {})
-        codex = given['lead'] == 'codex'
+        lead = given['lead']
         session = heard.perhaps(heard.like(heard.UUID))(str(ended).split(':')[0] if ended else given.get('session') or listed.get('session_id'))
         request = {'session': session}
-        if codex:
-            if (ended or not session or listed.get('agent') != 'codex' or listed.get('state') == 'offline' or
+        if lead in lanes.READ_ONLY:
+            if (ended or not session or listed.get('agent') != lead or listed.get('state') == 'offline' or
                     listed.get('thread_id') != session or listed.get('session_id') != session or
                     any(given.get(key) not in (None, session) for key in ('session', 'thread', 'thread_id', 'session_id')) or
                     not lane.startswith(name + ':') or not kept.get('of')):
                 print(store.as_json({'state': 'missing'}))
                 return 0
-            request = {'codex': lane[len(name) + 1:], 'thread': session}
+            request = {lead: lane[len(name) + 1:], 'thread': session}
         request.update({one: given.get(one) for one in ('before', 'length', 'after', 'identity')})
         try:
             reply = heard.chat(_ask(name, 'chat', text=store.as_json(request), of=kept.get('of'),
                                     end=time.monotonic() + (LOOK if _state(name).get('failed') else CHAT), rests=True),
-                               session, codex) if session else {'state': 'none'}
+                               session, lead) if session else {'state': 'none'}
         except (NoAnswer, heard.Odd):
             return 255
     print(store.as_json(reply))

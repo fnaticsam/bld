@@ -23,7 +23,7 @@ FRESH = 120
 
 
 def _header(fields):
-    if sum(name == 'sessionId' for name, _ in fields) > 1:
+    if any(sum(name == key for name, _ in fields) > 1 for key in ('sessionId', 'kind')):
         raise ValueError
     return dict(fields)
 
@@ -42,7 +42,8 @@ def _cancelled(path):
     return False
 
 
-def _chat(home, session, path):
+@contextlib.contextmanager
+def _open_chat(home, session, path):
     root = os.path.join(home, '.gemini', 'tmp') + '/'
     if not (isinstance(session, str) and lanes.SESSION.fullmatch(session) and isinstance(path, str)
             and os.path.isabs(root) and path.startswith(root) and os.path.normpath(path) == path):
@@ -58,8 +59,14 @@ def _chat(home, session, path):
         if not line.endswith(b'\n'):
             raise ValueError
         record = json.loads(line.decode('utf-8'), object_pairs_hook=_header)
-        if not isinstance(record, dict) or record.get('sessionId') != session or record.get('kind') == 'subagent':
+        if not isinstance(record, dict) or record.get('sessionId') != session or record.get('kind', 'main') != 'main':
             raise ValueError
+        yield file, info
+
+
+def _chat(home, session, path):
+    with _open_chat(home, session, path) as (_, info):
+        return codex._stamp(info)
 
 
 def _cache(lane):
@@ -130,6 +137,30 @@ def view(db, lane):
         return state, dict(process, chat_file=chat, session_id=session), item['when']
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return 'unknown', process, None
+
+
+def read(db, lane, thread, piece):
+    def current():
+        row = db.execute('SELECT provider, port FROM lanes WHERE id = ?', (lane,)).fetchone()
+        if not row or lanes.agent_of(row) != 'gemini':
+            raise ValueError
+        state, process, _ = view(db, lane)
+        if process.get('session_id') != thread:
+            raise ValueError
+        return state, process, lanes._setup('gemini')['home']
+
+    try:
+        state, process, home = current()
+        path = process['chat_file']
+        with _open_chat(home, thread, path) as (file, info):
+            identity = f'{thread}:{process["pid"]}:{info.st_dev}:{info.st_ino}'
+            answer = piece(file, dict(identity=identity, busy=state == 'working'))
+            _, now, root = current()
+            if now != process or root != home or _chat(root, thread, path) != codex._stamp(info):
+                raise ValueError
+            return answer
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return {'state': 'missing'}
 
 
 def _instance(pid, saved):

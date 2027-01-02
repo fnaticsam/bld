@@ -25,7 +25,7 @@ from bldlib import changes, check, codex, lanes, messages, phone, procs, questio
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = '9ef721daf96466e8e94cfd21498c95bfac689843'
+WINDOW_COMMIT = 'b451cb0f819fceaa49e9d846f1e1375e7c876e77'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
 FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry', 'gemini'
@@ -2112,7 +2112,7 @@ def _may_come_in(main, now, own, prepared, again, replaces):
         print(f'\n{_line(now["main"])} stays let in until you have answered the last question and bld says that {main} may come in. '
               f'If {_line(now["main"])} is lost or stolen, stop here and run first: bld leave. That shuts it out at once. Then paste this line again.')
     print(f'\nThe window on {main} will show the lanes of this computer: Pi Durable agents by name, project and state, and Claude Code lanes also with their chats, questions and permission requests. '
-          'It can also show Codex lanes and read their current chats while they run, even if you say no to answers. Write and answer in Codex itself. '
+          'It can also show Codex and Gemini lanes and read their current chats while they run, even if you say no to answers. Write and answer in Codex or Gemini itself. '
           f'Each Claude Code permission request comes with the whole command, also when {main} may not answer. Only one that is too long or hides something comes without. '
           'bld keeps a copy of each file that it changes outside its own folder, and bld undo puts them back.\n')
     inside = [*prepared.inside, (_in_home('main.json'), f'that {main} is let in, with the secret that both share', '')]

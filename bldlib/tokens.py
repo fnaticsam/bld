@@ -11,12 +11,13 @@ LINE = 16 * 1024 * 1024
 JSON_LINE = 256 * 1024
 FILES, ENTRIES, CALLS = 10000, 50000, 200000
 BUDGET = 1024 * 1024 * 1024  # `stop` ends most runs before this.
-MARKS = {'claude': (b'"usage"',), 'codex': (b'"token_count"', b'"session_meta"', b'"turn_context"')}  # Other lines are passed over unread.
+MARKS = {'gemini': (b'"tokens"', b'"projectHash"', b'"$patch"'), 'claude': (b'"usage"',), 'codex': (b'"token_count"', b'"session_meta"', b'"turn_context"')}  # Other lines are passed over unread.
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
-def roots():
-    return {'claude': os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude'),
+def roots(gemini=False):
+    return {**({'gemini': os.path.join(os.environ.get('GEMINI_CLI_HOME') or os.path.expanduser('~'), '.gemini')} if gemini else {}),
+            'claude': os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude'),
             'codex': os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex')}
 
 
@@ -39,12 +40,14 @@ def _open(path, directory=False):
         os.close(parent)
 
 
-def _files(state, cutoff, stop, found):
+def _files(state, cutoff, stop, found, gemini):
     skipped, seen = state['skipped'], state['seen'] = {}, []
     left = ENTRIES
-    for tool, root in roots().items():
+    for tool, root in roots(gemini).items():
         missed = dict(files=0, lines=0)
         folders = [('projects', -1)] if tool == 'claude' else [('sessions', 3), ('archived_sessions', 0)]
+        if tool == 'gemini':
+            folders = [('tmp', 5)]
         pending = [(os.path.realpath(os.path.join(root, name)), depth) for name, depth in folders]  # The person may keep these behind a link of their own.
         while pending:
             if stop():
@@ -78,9 +81,11 @@ def _files(state, cutoff, stop, found):
                             seen.append(tool)
                         try:
                             if depth and entry.is_dir(follow_symlinks=False):
-                                if depth < 0 or (name.isdigit() and len(name) == (4 if depth == 3 else 2)):
+                                if tool == 'gemini' and depth == 4 and name != 'chats':
+                                    continue
+                                if tool == 'gemini' or depth < 0 or (name.isdigit() and len(name) == (4 if depth == 3 else 2)):
                                     if len(pending) < 4096:
-                                        pending.append((child, depth - 1))
+                                        pending.append((child, -1 if tool == 'gemini' and depth == 4 else depth - 1))
                                     else:
                                         missed['files'] += 1
                             elif entry.is_symlink() or (depth <= 0 and name.endswith('.jsonl')):
@@ -151,7 +156,7 @@ def _record(state, tool, call, stamp, project, counts, cutoff):
     if call in calls:
         # A copy cannot move a call. Claude can finish reporting it in a later run.
         previous = calls[call]
-        if tool == 'codex' or any(a < b for a, b in zip(counts, previous[2:])):
+        if tool == 'codex' or tool == 'claude' and any(a < b for a, b in zip(counts, previous[2:])):
             return
         hour = previous[0]
         project = _remove(state, tool, call)
@@ -182,6 +187,26 @@ def _integer(text):
 
 def _line(state, cursor, tool, line, places, cutoff):
     event = json.loads(line.decode('utf-8'), parse_int=_integer)
+    if tool == 'gemini':
+        if 'projectHash' in event:
+            cursor['project'] = _hash(event['projectHash'])
+        patch = event.get('$patch') or {}
+        for row in [event, patch, *patch.get('updates', [])]:
+            usage = row.get('tokens')
+            if not usage or not row.get('id'):
+                continue
+            call = _hash(tool, row['id'])
+            previous = state['calls'].get(call)
+            if not previous and 'timestamp' not in row:
+                continue
+            stamp = previous[0] if previous else _due(_time(row['timestamp']), cutoff)
+            counts = _numbers(dict(input_tokens=usage.get('input', 0) + usage.get('tool', 0),
+                                   output_tokens=usage.get('output', 0) + usage.get('thoughts', 0),
+                                   cached_input_tokens=usage.get('cached', 0)))
+            project = next((key for key, path in places
+                            if _hash(hashlib.sha256(path.encode()).hexdigest()) == cursor.get('project')), 'other')
+            _record(state, tool, call, stamp, project, counts, cutoff)
+        return
     kind = event.get('type')
     if tool == 'claude':
         if kind != 'assistant' or event.get('entrypoint') == 'pi-agent':
@@ -300,12 +325,12 @@ def expire(state, now):
     return before != len(calls) + len(hours) + len(forks) + len(files)
 
 
-def read(state, places, now, stop):
+def read(state, places, now, stop, gemini=False):
     expire(state, now)
     cutoff = now.timestamp() - KEEP
     places = sorted(places, key=lambda pair: -len(pair[1]))
     found = []
-    if not _files(state, cutoff, stop, found):
+    if not _files(state, cutoff, stop, found, gemini):
         return state, 0
     previous = state.get('files', {})
     files = state['files'] = {}
@@ -384,7 +409,9 @@ def usage(state, places, now, zone, host):
     ranked = sorted(weights, key=lambda key: (-weights[key], key))
     keep = set(ranked if len(ranked) <= 40 else [key for key in ranked if key != 'other'][:39])
     result = {'windows': {'hour': dict(startsAt=_utc(hour), stepSeconds=3600), 'day': dict(startsAt=_utc(day), stepSeconds=86400)}}
-    for tool in ('claude', 'codex'):
+    for tool in ('claude', 'codex', 'gemini'):
+        if tool == 'gemini' and not any('gemini' in tools for tools in state.get('hours', {}).values()):
+            continue
         skipped = state.get('skipped', {})
         if not skipped.get(tool) or tool not in state['seen'] and not skipped[tool]['files']:
             result[tool] = dict(state='missing', reason='unreadable' if skipped.get(tool, 0) is None else 'absent')

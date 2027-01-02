@@ -427,7 +427,7 @@ def _claude_says(listed):
     return {'session_id': listed['sessionId'], 'pid': pid} if known else {}
 
 
-def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None, local=True):
+def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None, gemini_lanes=True):
     """Every lane as (row, live session or None, state, Claude's own title, what keeps messages from it, its running process).
     A running process has a pid and, if its chat is known, a session_id."""
     asked = time.time()
@@ -446,7 +446,7 @@ def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None, local=Tr
         if lane['provider'] == 'ultimate' and not ultimates:  # To ask one that hangs takes two seconds.
             continue
         if agent_of(lane) == 'gemini':
-            if local:
+            if gemini_lanes:
                 from bldlib import gemini
                 state, process, seen = gemini.view(db, lane['id'])
                 if process or lane['seen'] >= asked - store.KEEP:
@@ -506,10 +506,10 @@ def health(db):
              'text': f'{running} running.' if running else 'No lane is running.'}]
 
 
-def feed(db, limit=3, codex_lanes=True, local=True):
+def feed(db, limit=3, codex_lanes=True, local=True, gemini_lanes=False):
     """The lane list as the window reads it. Ultimate lanes are not in it: the window has them from its own settings."""
     now, host, rows = store.stamp(time.time()), _host_now(), []
-    for lane, session, state, title, stuck, process in _all(db, ultimates=False, codex_lanes=codex_lanes, limit=limit, local=local):
+    for lane, session, state, title, stuck, process in _all(db, ultimates=False, codex_lanes=codex_lanes, limit=limit, gemini_lanes=local or gemini_lanes):
         row = {'id': lane['id'], 'host': host, 'project': lane['project'], 'name': label(lane), 'agent': lane['provider'], 'state': state,
                'task': title if title != lane['name'] else None, 'last_activity': store.stamp(session['seen'] if session else lane['seen']),
                'workers': None, 'repo': lane['folder'], **process}
@@ -520,7 +520,7 @@ def feed(db, limit=3, codex_lanes=True, local=True):
                 row.update(socket='lanes', session=session['tmux'])
         elif lane['provider'] in READ_ONLY and process:
             row.update(socket='lanes', session=_terminal(lane['id'], lane['name']), questions=0)
-            if lane['provider'] == 'codex' and 'session_id' in process:
+            if (not local or lane['provider'] == 'codex') and 'session_id' in process:
                 row['thread_id'] = process['session_id']
         if stuck:
             row.update(deaf_since=_when(stuck['since']), deaf_reason=stuck['reason'])
