@@ -50,7 +50,7 @@ Read the [security limits](docs/limits.md), including what other programs on you
 
 ## Working with agents
 
-A **lane** is one agent session in a project. Run `bld lanes` to list sessions. One window can show lanes on [several computers](docs/computers.md).
+A **lane** is one agent session in a project. Run `bld lanes` to list sessions. One window can show lanes on [several computers](docs/computers.md). Pi Durable agents can [merge their own finished work](docs/landing.md).
 
 Setup offers three optional skills and keeps yours if the names match.
 
