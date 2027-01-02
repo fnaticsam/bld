@@ -19,9 +19,10 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 
-from bldlib import procs, store
+from bldlib import codex, procs, store
 
 AGENTS = ('claude', 'codex', 'ultimate')
 NAME = re.compile(r'\w[\w.-]{0,39}')
@@ -57,6 +58,16 @@ def _session_lane_id(db, session_id):
     return _id('session', _host(db), session_id)
 
 
+def _available(db, provider, name, lane_id, lasting=True):
+    if re.fullmatch('l-[0-9a-fA-F]{16}', name) and not db.execute('SELECT 1 FROM lanes WHERE id = ? AND name = ?', (lane_id, name)).fetchone():
+        raise store.Refused('bad_name', 'That name looks like a lane id. Choose another name.')
+    others = db.execute("""SELECT id, provider, lasting FROM lanes WHERE (id = ? OR (? AND name = ?))
+                           AND (provider = 'codex') != (? = 'codex')""", (lane_id, lasting, name, provider))
+    for other in others:
+        if other['id'] == lane_id or other['lasting'] or live(db, other['id']):
+            raise store.Refused('taken', f'That name belongs to a {other["provider"]} lane. Choose another name.')
+
+
 def _save_lane(db, lane_id, provider, name, folder, lasting, port=None):
     now = time.time()
     db.execute('''INSERT INTO lanes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE
@@ -81,6 +92,17 @@ def _holds(pid):
     return ultimate.holds(pid)
 
 
+def _ultimate_name(db, folder):
+    base = name = os.path.basename(folder)
+    number = 0
+    while any(row['lasting'] or live(db, row['id']) for row in
+              db.execute("SELECT id, lasting FROM lanes WHERE name = ? AND (? OR provider != 'ultimate')", (name, number))):
+        number += 1
+        suffix = '-pi' if number == 1 else f'-pi-{number}'
+        name = base[:40 - len(suffix)] + suffix
+    return name
+
+
 def register(db, provider, session_id, pid, folder, name=None, transcript=None, tmux=None, port=None):
     """Bind a session to its running process and to its lane, and return the lane's id."""
     started = procs.born(pid)
@@ -88,6 +110,7 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
         raise store.Refused('process_gone', 'That agent has already stopped. Start it again.')
     folder, now = os.path.realpath(folder), time.time()
     with contextlib.nullcontext() if db.in_transaction else store.write(db):
+        codex.exclude(db, pid=pid)
         before = db.execute('SELECT * FROM sessions WHERE id = ?', (session_id,)).fetchone()
         if before and before['state'] != 'ended' and (before['pid'], before['started']) != (pid, started) \
                 and procs.alive(before['pid'], before['started']) and (provider != 'ultimate' or _holds(before['pid'])):
@@ -96,15 +119,18 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
         if provider == 'ultimate':
             lane_id = _lasting_id(db, provider, folder, None)
             known = db.execute('SELECT name FROM lanes WHERE id = ?', (lane_id,)).fetchone()
-            name, lasting = (known['name'] if known else name or os.path.basename(folder)), True  # `bld start` has set the name
+            name, lasting = (known['name'] if known else name or _ultimate_name(db, folder)), True
         elif name and NAME.fullmatch(name):
             lane_id, lasting = _lasting_id(db, provider, folder, name), True
         elif lane:
             lane_id, name, folder, lasting = lane['id'], lane['name'], lane['folder'], bool(lane['lasting'])
         else:
             lasting = False
+        if lasting:
+            _available(db, provider, name, lane_id)
         if not lasting or _taken(db, lane_id, session_id, pid, started):
             lane_id, name, lasting, tmux = _session_lane_id(db, session_id), os.path.basename(folder) or folder, False, None
+            _available(db, provider, name, lane_id, False)
             if _taken(db, lane_id, session_id, pid, started):
                 raise store.Refused('lane_runs', 'Another session holds that lane. Close it first.')
         _save_lane(db, lane_id, provider, name, folder, lasting, port)
@@ -131,7 +157,9 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
 
 def current(db):
     """The live session the calling process belongs to. An agent's shell inside Ultimate is refused: only its tool may speak for that lane."""
-    for pid in procs.ancestors():
+    parents = procs.ancestors()
+    codex.exclude(db, parents)
+    for pid in parents:
         for row in db.execute("SELECT * FROM sessions WHERE pid = ? AND state != 'ended' ORDER BY since DESC", (pid,)).fetchall():
             if procs.alive(pid, row['started']):
                 if os.environ.get('CLAUDE_CODE_SESSION_ID') not in (None, '', row['id']):
@@ -144,7 +172,8 @@ def current(db):
 
 
 def live(db, lane_id):
-    for row in db.execute("SELECT * FROM sessions WHERE lane = ? AND state != 'ended' ORDER BY seen DESC", (lane_id,)).fetchall():
+    for row in db.execute("""SELECT * FROM sessions WHERE lane = ? AND state != 'ended'
+                             AND lane NOT IN (SELECT id FROM lanes WHERE provider = 'codex') ORDER BY seen DESC""", (lane_id,)).fetchall():
         if procs.alive(row['pid'], row['started']):
             return row
     return None
@@ -371,14 +400,33 @@ def _claude_says(listed):
     return {'session_id': listed['sessionId'], 'pid': pid} if known else {}
 
 
-def _all(db, listed=None, ultimates=True):
+def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None):
     """Every lane as (row, live session or None, state, Claude's own title, what keeps messages from it, its running process).
-    That process is {'session_id', 'pid'}, checked just now, or empty."""
+    A running process has a pid and, if its chat is known, a session_id."""
     asked = time.time()
+    starts = codex_lanes and db.execute("SELECT lane, pid, started FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex'").fetchall()
+    if starts:
+        end, views = time.monotonic() + 1, {row['lane']: (None, None, 'unknown', None) for row in starts}
+        worker = threading.Thread(target=codex.discover, args=(starts, views, end), daemon=True)
+        worker.start()
+    if listed is None and limit is not None:
+        listed = _claude_sessions(limit)
     listed = {one['sessionId']: one for one in (_claude_sessions() if listed is None else listed)}
+    if starts:
+        worker.join(max(0, end - time.monotonic()))
     found = []
     for lane in db.execute('SELECT * FROM lanes WHERE lasting OR id IN (SELECT lane FROM sessions WHERE state != \'ended\') ORDER BY project, name'):
         if lane['provider'] == 'ultimate' and not ultimates:  # To ask one that hangs takes two seconds.
+            continue
+        if lane['provider'] == 'codex':
+            if not codex_lanes:
+                continue
+            if starts and (view := views.get(lane['id'])):
+                pid, chat, state, activity = view
+                process = {'pid': pid, **({'session_id': chat} if chat else {})} if pid else {}
+                found.append(({**lane, 'seen': activity or lane['seen']}, None, state, None, None, process))
+            elif lane['lasting'] and lane['seen'] >= asked - store.KEEP:
+                found.append((dict(lane), None, 'offline', None, None, {}))
             continue
         session = live(db, lane['id'])
         if not session and (not lane['lasting'] or lane['seen'] < asked - store.KEEP):
@@ -396,6 +444,11 @@ def _all(db, listed=None, ultimates=True):
         found.append((dict(lane), session, FEED_STATES.get(state, state), claude.get('name'), _stuck(db, lane),
                       {'session_id': session['id'], 'pid': session['pid']} if session else {}))
     for claude in listed.values():
+        if isinstance(claude.get('pid'), int):
+            try:
+                codex.exclude(db, pid=claude['pid'])
+            except store.Refused:
+                continue
         if isinstance(claude.get('pid'), int) and PROGRAMS.fullmatch(str(_record(claude['pid']).get('entrypoint'))):
             continue  # Nobody sits at it, so nobody can close and resume it.
         folder = claude['cwd']
@@ -413,15 +466,16 @@ def _when(value):
 
 
 def health(db):
-    running = sum(live(db, lane['id']) is not None for lane in db.execute('SELECT id FROM lanes').fetchall())
+    running = sum((codex.running if lane['provider'] == 'codex' else live)(db, lane['id']) is not None
+                  for lane in db.execute('SELECT id, provider FROM lanes').fetchall())
     return [{'part': 'lanes', 'state': 'working' if running else 'off', 'fix': None if running else 'bld start NAME',
              'text': f'{running} running.' if running else 'No lane is running.'}]
 
 
-def feed(db, limit=3):
+def feed(db, limit=3, codex_lanes=True):
     """The lane list as the window reads it. Ultimate lanes are not in it: the window has them from its own settings."""
     now, host, rows = store.stamp(time.time()), _host_now(), []
-    for lane, session, state, title, stuck, process in _all(db, _claude_sessions(limit), ultimates=False):
+    for lane, session, state, title, stuck, process in _all(db, ultimates=False, codex_lanes=codex_lanes, limit=limit):
         row = {'id': lane['id'], 'host': host, 'project': lane['project'], 'name': label(lane), 'agent': lane['provider'], 'state': state,
                'task': title if title != lane['name'] else None, 'last_activity': store.stamp(session['seen'] if session else lane['seen']),
                'workers': None, 'repo': lane['folder'], **process}
@@ -430,8 +484,10 @@ def feed(db, limit=3):
                                           (session['id'],)).fetchone()[0]
             if session['tmux']:
                 row.update(socket='lanes', session=session['tmux'])
-            if lane['provider'] == 'codex':
-                row['thread_id'] = session['id']
+        elif lane['provider'] == 'codex' and process:
+            row.update(socket='lanes', session=_terminal(lane['id'], lane['name']), questions=0)
+            if 'session_id' in process:
+                row['thread_id'] = process['session_id']
         if stuck:
             row.update(deaf_since=_when(stuck['since']), deaf_reason=stuck['reason'])
         rows.append(row)
@@ -879,7 +935,7 @@ exec "$@"
 """
 
 
-def _run(db, lane_id, terminal, folder, command, ultimate=False):
+def _run(db, lane_id, terminal, folder, command, ultimate=False, is_codex=False):
     _serve()
     environment = _environment(ultimate)
     update = list(environment)
@@ -907,6 +963,12 @@ def _run(db, lane_id, terminal, folder, command, ultimate=False):
         db.execute('INSERT OR REPLACE INTO starts VALUES (?, ?, ?)', (lane_id, pid, started))
     left = until - time.clock_gettime(time.CLOCK_MONOTONIC)
     if left <= 0 or _ask_tmux('wait-for', '-S', channel, limit=left, starting=True).returncode:
+        raise _start_unknown()
+    if is_codex:
+        while procs.alive(pid, started) and time.clock_gettime(time.CLOCK_MONOTONIC) < until:
+            if codex.launched(pid):
+                return
+            time.sleep(0.05)
         raise _start_unknown()
 
 
@@ -938,7 +1000,7 @@ def command_start(arguments):
         at = rest.index('--agent')
         agent = (rest[at + 1:at + 2] or [''])[0]
         del rest[at:at + 2]
-    if agent not in (None, *AGENTS) or not 1 <= len(rest) <= 2 or rest[0].startswith('-'):
+    if agent not in (None, *AGENTS) or '--agent' in rest or not 1 <= len(rest) <= 2 or rest[0].startswith('-'):
         raise usage
     name = rest[0]
     folder = os.path.realpath(rest[1]) if len(rest) > 1 else None
@@ -954,7 +1016,7 @@ def _start(name, agent, folder, task=None):
     """Opens a lane, a Claude Code with its first `task`. Returns whether it waits for its owner, the command that shows it, and its folder."""
     if folder is not None:
         agent = agent or 'claude'
-    programs = {one: _program(one) for one in (('claude', 'codex') if agent is None else (agent,)) if one != 'ultimate'}
+    claude = _program('claude') if agent in (None, 'claude') else None
     from bldlib import changes
     with contextlib.ExitStack() as opened:
         with changes.alone(wait_for_start=True):
@@ -966,17 +1028,25 @@ def _start(name, agent, folder, task=None):
                 raise store.Refused('bad_name', 'A lane name has up to 40 letters, digits, dots, dashes or underscores, and no spaces.')
             if not os.path.isdir(folder):
                 raise store.Refused('no_folder', f'There is no folder {folder}. Create it first.')
-            if agent != 'ultimate':
-                program = programs[agent]
-                if not program:
-                    raise store.Refused('no_agent', f'{agent} is not installed, or not on your PATH.')
-                command = [program, '--name', name, *filter(None, [task])] if agent == 'claude' else [program]
             if db is None:
                 db = opened.enter_context(store.notebook())
-            store.tidy(db)
             lane_id = _lasting_id(db, agent, folder, name)
+            _available(db, agent, name, lane_id)
+            if agent == 'codex':
+                command = codex.command(_setup('codex'))
+            elif agent == 'claude':
+                if not claude:
+                    raise store.Refused('no_agent', 'claude is not installed, or not on your PATH.')
+                command = [claude, '--name', name, *filter(None, [task])]
+            store.tidy(db)
             terminal = _terminal(lane_id, 'ultimate' if agent == 'ultimate' else name)
-            if live(db, lane_id) or _runs(terminal):
+            running = codex.running(db, lane_id) if agent == 'codex' else live(db, lane_id)
+            if running or _runs(terminal):
+                if agent == 'codex':
+                    if not running:
+                        raise store.Refused('lane_runs', _remaining(db, name, lane_id))
+                    if not _runs(terminal):
+                        raise _no_terminal(running)
                 row = db.execute('SELECT name FROM lanes WHERE id = ?', (lane_id,)).fetchone()
                 name = row['name'] if row else name
                 raise store.Refused('lane_runs', f'"{name}" already runs in {folder}. Look at it with: {_to_open(db, name, lane_id)}')
@@ -985,19 +1055,26 @@ def _start(name, agent, folder, task=None):
                     raise store.Refused('lane_runs', f'A Pi Durable agent already runs in {folder}, in a terminal of its own. Look for it there.')
                 command = [*_ultimate_program(), folder]
             with store.write(db):
+                _available(db, agent, name, lane_id)
                 _save_lane(db, lane_id, agent, name, folder, True)
-            _run(db, lane_id, terminal, folder, command, agent == 'ultimate')
+            try:
+                _run(db, lane_id, terminal, folder, command, agent == 'ultimate', agent == 'codex')
+            except BaseException:
+                if agent == 'codex':
+                    _close_pane(terminal, codex.running(db, lane_id))
+                raise
         look = _to_open(db, name, lane_id)
         if agent == 'ultimate':
             _wait_for_ultimate(db, name, folder, terminal, look)
-        else:
-            # The first hook comes once Claude Code is past its question about the folder. Codex has no hooks of ours yet.
-            until = time.time() + (10 if agent == 'claude' else 1)
+        elif agent == 'claude':
+            until = time.time() + 10
             while time.time() < until and _runs(terminal) and not live(db, lane_id):
                 time.sleep(0.3)
         if not _runs(terminal):
             if agent == 'ultimate':
                 raise store.Refused('not_started', 'The Pi Durable agent stopped before it was ready. Run bld check, then try again with bld start.')
+            if agent == 'codex':
+                raise store.Refused('not_started', 'Codex stopped before it was ready. Check its installation and run bld setup.')
             raise store.Refused('not_started', f'{agent} stopped before it was ready. See why with: cd {_typed(folder)} && {os.path.basename(command[0])}')
         return agent == 'claude' and not live(db, lane_id), look, folder
 
@@ -1011,7 +1088,7 @@ _first = {}  # What this process started: the lane, since when, and what went wr
 
 def _first_of(answers):
     folder = answers['projects'][0]['folder']
-    agent = 'claude' if 'claude' in answers['agents'] else 'ultimate'
+    agent = next(one for one in ('claude', 'ultimate', 'codex') if one in answers['agents'])
     return (re.sub('[^A-Za-z0-9._-]+', '-', os.path.basename(folder)).strip('-.')[:40] or 'project'), agent, folder
 
 
@@ -1031,7 +1108,7 @@ def first(answers):
 
 def first_state(answers):
     name, agent, _ = _first_of(answers)
-    found = {'name': name, 'is': 'off', 'answer': None, 'open': None, 'say': PI_TASK if agent == 'ultimate' else None}
+    found = {'name': name, 'is': 'off', 'answer': None, 'open': None, 'say': PI_TASK if agent != 'claude' else None}
     if not _first:
         return found
     with store.notebook() as db:
@@ -1048,7 +1125,7 @@ def first_state(answers):
             return {**found, 'is': 'answered', 'answer': store.shown(', '.join(labels) or next(filter(None, words or ()), '') or 'something of your own').replace('\n', ' ')[:200], 'say': None}
         if asked and asked['state'] in ('open', 'answered'):
             return {**found, 'is': 'asks', 'say': None}
-        if live(db, lane):
+        if live(db, lane) or agent == 'codex' and codex.running(db, lane):
             return {**found, 'is': 'working'}
         return {**found, 'is': 'failed' if 'failed' in _first or not _runs(agent_terminal) else 'starting'}
 
@@ -1062,6 +1139,8 @@ def _meant(db, name, agent):
     if rows:
         return rows[0]['provider'], rows[0]['folder']
     folder = os.path.realpath(os.getcwd())
+    if agent:
+        _available(db, agent, name, _lasting_id(db, agent, folder, name))
     if folder in (os.path.realpath(_account()), os.path.realpath(os.path.expanduser('~'))):
         raise store.Refused('home_folder', f'No {agent + " " if agent else ""}lane is called "{store.shown(name)}" yet, so name the folder it should work in: bld start {_typed(name)}{" --agent " + agent if agent else ""} FOLDER')
     return agent or 'claude', folder
@@ -1117,15 +1196,69 @@ def _until_ultimate_is_up(db, name, folder, terminal, look):
     raise store.Refused('not_started', f'The Pi Durable agent is still starting after two minutes. Look at it with: {look}')
 
 
+def _remaining(db, name, lane_id):
+    return f'Codex has stopped. Open the remaining panes with {_to_open(db, name, lane_id)} and close them before starting again.'
+
+
+def _no_terminal(start):
+    return store.Refused('lane_runs', f'Codex process {start["pid"]} is still running without its terminal. Wait for it to stop.')
+
+
+@_command
+def command_close(arguments):
+    if len(arguments) != 1:
+        raise store.Refused('usage', 'Use: bld close NAME')
+    from bldlib import changes
+    with changes.alone(wait_for_start=True), store.notebook() as db:
+        lane = find(db, arguments[0], message=True)
+        if lane['provider'] != 'codex':
+            raise store.Refused('not_codex', 'bld close is only for Codex lanes.')
+        terminal = _terminal(lane['id'], lane['name'])
+        start = codex.running(db, lane['id'])
+        if _close_pane(terminal, start):
+            if _runs(terminal):
+                print(_remaining(db, lane['name'], lane['id']))
+            return 0
+        if not _runs(terminal):
+            if start:
+                raise _no_terminal(start)
+            raise store.Refused('gone', 'That Codex has stopped. Start it again with bld start.')
+        if not start:
+            raise store.Refused('gone', _remaining(db, lane['name'], lane['id']))
+        raise store.Refused('gone', 'Cannot find the pane that started this Codex. Nothing was closed.')
+
+
+def _close_pane(terminal, start):
+    if start:
+        panes = _ask_tmux('list-panes', '-s', '-t', '=' + terminal, '-F', '#{pane_id} #{pane_pid}')
+        for line in panes.stdout.splitlines():
+            pane, pid = line.split()
+            if pid == str(start['pid']) and procs.alive(start['pid'], start['started']):
+                closed = _ask_tmux('if-shell', '-F', '-t', pane, '#{==:#{pane_pid},' + pid + '}',
+                                   'kill-pane -t ' + pane, 'display-message -p changed')
+                if closed.returncode or closed.stdout.strip():
+                    return False
+                until = time.monotonic() + 5
+                while procs.alive(start['pid'], start['started']):
+                    left = until - time.monotonic()
+                    if left <= 0:
+                        raise store.Refused('lane_runs', f'The pane closed but Codex process {pid} is still running.')
+                    time.sleep(min(0.1, left))
+                return True
+    return False
+
+
 @_command
 def command_open(arguments):
     if len(arguments) != 1:
         raise store.Refused('usage', 'Use: bld open NAME')
     with store.notebook() as db:
         lane = find(db, arguments[0])
-        session = live(db, lane['id'])
+        session = (codex.running if lane['provider'] == 'codex' else live)(db, lane['id'])
     terminal = _terminal(lane['id'], 'ultimate' if lane['provider'] == 'ultimate' else lane['name'])
     if not _runs(terminal):
+        if session and lane['provider'] == 'codex':
+            raise _no_terminal(session)
         raise store.Refused('not_here', f'"{label(lane)}" runs in a terminal of its own. Look for it there.' if session else
                             f'"{label(lane)}" is not running. Start it with: bld start {_typed(label(lane))} --agent {lane["provider"]} {_typed(lane["folder"])}')
     if not sys.stdin.isatty() or os.environ.get('TERM', 'dumb') == 'dumb':

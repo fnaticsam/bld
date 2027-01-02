@@ -20,12 +20,12 @@ import time
 import types
 import urllib.parse
 
-from bldlib import changes, check, lanes, messages, phone, procs, questions, services, store, telemetry, ultimate
+from bldlib import changes, check, codex, lanes, messages, phone, procs, questions, services, store, telemetry, ultimate
 
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = '4845172124f90497f1246edb43782525397fd143'
+WINDOW_COMMIT = '161e429174b76db6f14fb1826e314ff0e075570b'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
 FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry'
@@ -344,9 +344,9 @@ def _read_agents(text):
 
 def _agents(names):
     agents = list(dict.fromkeys(names))
-    if 'codex' in agents:
-        raise store.Refused('no_codex', 'Codex is not in this version of bld yet. Choose claude, ultimate, or both.')
-    if not agents or not set(agents) <= {'claude', 'ultimate'}:
+    if 'codex' in agents and not services.program('codex'):
+        raise store.Refused('no_codex', 'bld cannot find Codex on this computer. Install it first, or choose claude, ultimate, or both.')
+    if not agents or not set(agents) <= set(lanes.AGENTS):
         raise store.Refused('no_agent', 'Write claude, ultimate, or both with a comma between them.')
     return agents
 
@@ -533,7 +533,7 @@ class Finder:
         reported = check.my_devices(check.tailscale('status', '--json'))
         malformed = any(one['malformed'] for one in reported)
         self._unseen([one['addresses'] for one in reported if one['addresses']], self.still_listed(malformed))
-        return {'projects': projects, 'agents': self.old['agents'],
+        return {'projects': projects, 'agents': self.suggested(),
                 'devices': list(dict.fromkeys(self.first.get(one, one) for one in map(check.plain, self.still_listed(malformed)))), 'allow': self.old['allow'], 'skills': self.old['skills'],
                 'telemetry': self.old.get('telemetry') is True, 'fleet': self.old.get('fleet', [])}
 
@@ -555,10 +555,18 @@ class Finder:
         # Claude Code writes thousandths of a second.
         return [{'path': one, 'name': _line(os.path.basename(one)), 'short': _line(_short(one)), 'used': used.get(one, 0) // 1000 or None} for one in known]
 
+    def suggested(self):
+        agents = self.old.get('agents', [])
+        if 'codex' in agents and not services.program('codex'):
+            there = [one['id'] for one in self.agents() if one['there']]
+            return [one for one in agents if one in there] or there
+        return agents
+
     def agents(self):
-        claude = bool(services.program('claude'))
+        claude, installed = bool(services.program('claude')), bool(services.program('codex'))
         return [{'id': 'claude', 'there': claude, 'command': None if claude else 'curl -fsSL https://claude.ai/install.sh | bash'},
-                {'id': 'ultimate', 'there': True, 'command': None}]
+                {'id': 'ultimate', 'there': True, 'command': None},
+                *([{'id': 'codex', 'there': installed, 'command': None}] if installed or 'codex' in self.old.get('agents', []) else [])]
 
     def devices(self):
         """The owner's devices, then the saved ones that Tailscale does not show now."""
@@ -808,7 +816,13 @@ def checked(given, old, finder=None):
     devices = list(dict.fromkeys(_devices(devices, old, status))) if finder else devices
     # Lanes are known by these two: sessions of this program, with their records in this folder.
     claude, fleet = 'claude' in agents or _joined(), _fleet(given, old, devices, status)
-    return {**(_known_by() if claude else {}), **({'fleet': fleet} if fleet else {}), 'projects': projects, 'agents': agents, 'owner': _read_login(owner), 'devices': devices, 'allow': claude and given['allow'],
+    known = _known_by() if claude else {}
+    if 'codex' in agents:
+        program = services.program('codex')
+        known['codex'] = codex.installation(program, os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex'))
+        if not known['codex']:
+            raise store.Refused('no_agent', f'Codex must belong to you or root, and no other account may change it. If it is yours, run this, then set up again: chmod go-w {shlex.quote(os.path.realpath(program))}')
+    return {**known, **({'fleet': fleet} if fleet else {}), 'projects': projects, 'agents': agents, 'owner': _read_login(owner), 'devices': devices, 'allow': claude and given['allow'],
             'telemetry': given.get('telemetry') is True, 'skills': given['skills'], 'port': window_port, 'https': https, 'ultimate': [one['folder'] for one in projects if one['port']], 'commit': _release()[1]}
 
 
@@ -831,7 +845,12 @@ class TerminalWay:
         status, here = check.tailscale('status', '--json'), _running_ports()
         print('An answer in [brackets] is a suggestion: press Enter to take it. Nothing is written until you say yes at the end.')
         folders = _ask_folders([one['folder'] for one in old.get('projects', [])])
-        agents = _ask('Which agents do you use in these projects? Write claude, ultimate, or both with a comma between them', ', '.join(old.get('agents') or there or ['claude']), _read_agents)
+        prompt = 'Which agents do you use in these projects? Write claude, ultimate, or both with a comma between them'
+        if 'codex' in there:
+            prompt = 'Which agents do you use in these projects? Write claude, ultimate or codex, separated by commas'
+        elif 'codex' in old.get('agents', []):
+            print('Codex is not installed, so you can continue without it.')
+        agents = _ask(prompt, ', '.join(finder.suggested() or there or ['claude']), _read_agents)
         ports, taken = {}, {_window_port(old)}
         for folder in folders if 'ultimate' in agents else ():
             port = _port(folder, old, here, taken)
@@ -1307,7 +1326,7 @@ def _choices(answers, count):
     extras += ['Show Telemetry'] * bool(answers.get('telemetry'))
     return [_line(f'{name if number == 0 else "":10} {one}') for name, ones in (
         ('Projects', [one['folder'] for one in answers['projects']]),
-        ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': 'Pi Durable'}[one] for one in answers['agents'])]),
+        ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': 'Pi Durable', 'codex': 'Codex'}[one] for one in answers['agents'])]),
         ('May open', [f'{name}  {", ".join(addresses)}' for name, addresses in devices.items()] or ['no device may open bld' if unread(_answers()) else 'no device yet']),
         ('Login', [answers['owner']]), *([('Computers', [f'{one["ssh"]}  its lanes too, once it has joined' for one in answers['fleet']])] if answers.get('fleet') else []), ('Extras', extras or ['none']), ('Changes', [f'{count}, as on the page'])) for number, one in enumerate(ones)]
 
@@ -1621,6 +1640,8 @@ def _own_home(owner):
 def _home_links(answers):
     """The links in the window's own home: to the chats and running projects that it shows, and to the programs it starts."""
     links = {'.claude': _claude(), '.codex': os.path.join(os.path.expanduser('~'), '.codex'), '.ultimate/projects': _ultimate('projects')}
+    if answers.get('codex'):
+        links['.codex'] = answers['codex']['home']
     found = services.programs(_node(), [one['folder'] for one in answers['projects']])
     links.update({f'bin/{name}': path for name, path in found.items()})
     return {os.path.join(services.user_home(), name): target for name, target in links.items()}
@@ -2042,7 +2063,7 @@ def _may_come_in(main, now, own, prepared, again, replaces):
     if now and now['in'] and replaces:
         print(f'\n{_line(now["main"])} stays let in until you have answered the last question and bld says that {main} may come in. '
               f'If {_line(now["main"])} is lost or stolen, stop here and run first: bld leave. That shuts it out at once. Then paste this line again.')
-    print(f'\nThe window on {main} will show the lanes of this computer: Codex lanes and Pi Durable agents by name, project and state, and Claude Code lanes also with their chats, questions and permission requests. '
+    print(f'\nThe window on {main} will show the lanes of this computer: Pi Durable agents by name, project and state, and Claude Code lanes also with their chats, questions and permission requests. '
           f'Each request comes with the whole command, also when {main} may not answer. Only one that is too long or hides something comes without. '
           'bld keeps a copy of each file that it changes outside its own folder, and bld undo puts them back.\n')
     inside = [*prepared.inside, (_in_home('main.json'), f'that {main} is let in, with the secret that both share', '')]

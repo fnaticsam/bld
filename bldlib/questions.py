@@ -554,11 +554,11 @@ def answer(db, item_id, revision, key, choices, words, actor):
         if size > ANSWER_BYTES or any(len(said or '') > COMMENT_LIMIT for said in words):
             raise store.Refused('too_long', 'Each comment may have 8,000 characters, and all comments together may use 16 KiB of UTF-8. Shorten the answer.')
         now = time.time()
+        message = messages.save(db, 'owner_answer', _answer_text(body, choices, words, row['expires']), row['lane'],
+                                to_session=row['session'], item=item_id, repeat_key='answer ' + item_id)
         db.execute('INSERT INTO answers (key, item, revision, actor, choices, words, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
                    (key, item_id, revision, actor, store.as_json(choices), store.as_json(words), now))
         db.execute("UPDATE items SET state = 'answered', closed = ? WHERE id = ?", (now, item_id))
-        message = messages.save(db, 'owner_answer', _answer_text(body, choices, words, row['expires']), row['lane'],
-                                to_session=row['session'], item=item_id, repeat_key='answer ' + item_id)
     try:
         messages.wake(db, message)
     except Exception as error:  # The answer is stored and waits; saying that it failed would be untrue.

@@ -9,7 +9,7 @@ import shlex
 import sys
 import time
 
-from bldlib import labels, lanes, procs, store
+from bldlib import codex, labels, lanes, procs, store
 from bldlib.store import Refused
 
 # The only commands an agent may run without a permission question. Never `bld *`: that would hold `answers` and `tell`.
@@ -98,6 +98,13 @@ def finished(db, row):
 def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None, needs_reply=False, from_lane=None,
          from_session=None, item=None, source=None, note=None, repeat_key=None):
     """Store one message inside the caller's `write` and return its id. Raises Refused when it cannot be delivered."""
+    def destination(lane_id):
+        lane = _lane(db, lane_id)
+        if lane and lane['provider'] == 'codex':
+            raise Refused('codex', 'Write in Codex itself. This lane cannot receive messages through bld.')
+        return lane
+
+    lane = destination(to_lane)
     store.stopped = 'The message may be saved. Before you send it again, look whether it is there: bld messages'
     if repeat_key:
         before = db.execute('SELECT id FROM messages WHERE repeat_key = ?', (repeat_key,)).fetchone()
@@ -111,7 +118,8 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
         chat = db.execute("SELECT * FROM sessions WHERE id = ? AND lane != ? AND state != 'ended'", (first['from_session'], to_lane)).fetchone()
         if chat and procs.alive(chat['pid'], chat['started']):
             to_lane, to_session = chat['lane'], chat['id']
-    now, lane, source = time.time(), _lane(db, to_lane), source or {}
+            lane = destination(to_lane)
+    now, source = time.time(), source or {}
     if lane is None:
         raise Refused('no_lane', 'That lane does not exist. See the names with: bld lanes')
     name = lanes.label(lane)
@@ -363,15 +371,23 @@ def _login_first(fix):
 
 def health(db):
     """One entry for messages as a whole, or one for every lane that takes none."""
-    found, running = [], 0
+    found, running, has_codex = [], 0, False
     for lane in db.execute('SELECT * FROM lanes ORDER BY name').fetchall():
+        if lane['provider'] == 'codex':
+            has_codex = has_codex or codex.running(db, lane['id']) is not None
+            continue
         why, open_now = stuck(db, lane), lanes.live(db, lane['id']) is not None
         running += open_now
         if why and (open_now or _unread(db, lane['id'], None)):
             found.append({'part': 'messages', 'state': 'broken',
                           'text': f'{_title(db, lane["id"])} {REASONS[why["reason"]]}, for {_ago(time.time() - why["since"])}.',
                           'fix': _login_first(why['fix']) if why['reason'] == 'lane_closed' else why['fix']})
-    if not found and running:
+    if has_codex:
+        text = 'Codex lanes take no messages.'
+        if running and not found:
+            text += ' Every other running lane takes messages.'
+        found.append({'part': 'messages', 'state': 'working' if running and not found else 'off', 'text': text, 'fix': None})
+    elif not found and running:
         found.append({'part': 'messages', 'state': 'working', 'text': 'Every running lane takes messages.', 'fix': None})
     return found or [{'part': 'messages', 'state': 'off', 'text': 'No lane is running.', 'fix': _login_first('Start one with: bld start NAME')}]
 

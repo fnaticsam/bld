@@ -16,7 +16,7 @@ const signInLink = (link) => /^https:\/\/login\.tailscale\.com\/[A-Za-z0-9/_-]+$
 const $ = (q, el = document) => el.querySelector(q)
 const list = (l) => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`
 const base = (path) => path.split('/').at(-1)
-const AGENTS = { claude: 'Claude Code', ultimate: 'Pi Durable' }
+const AGENTS = { claude: 'Claude Code', ultimate: 'Pi Durable', codex: 'Codex' }
 
 // `pass` holds the secret and the proof while setup runs. `S` is what the page shows: `S.s` the last state, `S.a` the answers as ticked.
 let pass = null, calls = new AbortController()
@@ -251,6 +251,7 @@ function phone(shows, inside = null, words = 'What your phone shows') {
 
 // What is there
 const there = (id) => S.s.agents?.find((a) => a.id === id)?.there !== false
+const noCodex = 'Codex is not installed, so you can continue without it.'
 const has = (id) => S.a.agents.includes(id) && there(id)
 const project = (path) => S.s.projects?.find((p) => p.path === path) ?? S.names[path] ?? { path, name: base(path), short: path }
 const device = (id) => S.s.devices?.find((d) => d.id === id)?.name ?? id
@@ -315,7 +316,7 @@ const SCREENS = {
     const missing = S.s.agents?.filter((a) => !a.there) ?? [], none = missing.length > 1
     return { step: 3, c: 'pink', t: 'Agents', h: 'Which agents?', p: 'Pi Durable agents come with bld. Your agents’ logins and chats stay as they are.',
       art: html`${has('claude') ? face(S.saw === 'claude' ? 'pop' : '') : DASH}${has('ultimate') ? face(`pale ${S.saw === 'ultimate' ? 'pop' : ''}`, '#7341ce') : DASH}`,
-      work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id]) : tick('agents', a.id, AGENTS[a.id], small(none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
+      work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id]) : tick('agents', a.id, AGENTS[a.id], small(a.id === 'codex' ? noCodex : none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
         ${missing.some((a) => a.command) && html`<p class="text">To get ${missing.length > 1 ? 'one' : 'it'}, run this in a second terminal:</p>${missing.map((a) => cmd(a.command))}`}${missing.length > 0 && again}`,
       main: { ...next('fleet'), off: !S.a.agents.some(there) }, note: S.a.agents.some(there) ? '' : 'Choose at least one', back: back('projects') }
   },
@@ -425,7 +426,7 @@ const SCREENS = {
   question() {
     const { name, is, answer, open: command, say } = S.s.lane, off = is === 'off', asks = is === 'asks', done = is === 'answered', failed = is === 'failed', runs = !off && !asks && !done && !failed
     if (!has('claude')) return {
-      step: 10, c: 'pink', t: 'Your first task', h: 'Give your Pi Durable agent a task.', art: face(off ? 'sleep' : ''),
+      step: 10, c: 'pink', t: 'Your first task', h: has('ultimate') ? 'Give your Pi Durable agent a task.' : 'Give Codex a task.', art: face(off ? 'sleep' : ''),
       work: failed ? html`<p>${name} did not start. Run <code>bld check</code> for help.</p>` : command && is !== 'starting'
         ? html`<p>Open ${name} in a terminal.</p>${cmd(command)}<p>Give it this task.</p>${cmd(say)}` : null,
       main: off ? { label: `Start ${name}`, act: 'start' } : is === 'starting' ? null : { label: 'Continue', act: 'skip' },
@@ -470,7 +471,7 @@ const SCREENS = {
       work: html`<div class="mid">${box(kept ? ['Everything is already as you want it.', 'Nothing was changed.'] : early ? ['bld runs, but no private address leads to it yet.', 'See what helps with: bld check'] : ['Setup is done.', 'Look again any time with: bld check'])}</div>` }
   },
 
-  again: () => ({ step: 7, c: 'green', t: 'Setup again', h: S.s.unread && !S.a.devices.length ? 'Choose your devices again.' : S.s.missing.length ? 'Something is still missing.' : 'All as you left it.', p: S.s.unread && !S.a.devices.length ? 'The rest is as you left it.' : S.s.missing.length ? 'Your answers are kept.' : 'Change what you like.', art: crowd(S.a.projects.map((p) => project(p).name)),
+  again: () => ({ step: 7, c: 'green', t: 'Setup again', h: S.s.unread && !S.a.devices.length ? 'Choose your devices again.' : S.s.missing.length ? 'Something is still missing.' : !there('codex') ? 'Check your agents.' : 'All as you left it.', p: !there('codex') ? noCodex : S.s.unread && !S.a.devices.length ? 'The rest is as you left it.' : S.s.missing.length ? 'Your answers are kept.' : 'Change what you like.', art: crowd(S.a.projects.map((p) => project(p).name)),
     work: html`${S.s.missing.length > 0 && html`<div class="todo"><ul>${S.s.missing.map((l) => html`<li>${l.text}</li>`)}</ul></div>`}${rowsOf(answers(S.a))}`, main: S.s.plan?.same ? { label: S.s.missing.length ? 'Go on' : 'Keep everything', act: 'keep' } : { label: 'See what changes', act: 'plan' } }),
 }
 function folder() {

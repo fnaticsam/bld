@@ -322,7 +322,7 @@ def _list():
         asking = [threading.Thread(target=lambda row=row: states.update({row['id']: lanes._ultimate_state(row)}), daemon=True) for row in rows if row['id'] in live]
         for one in asking:
             one.start()
-        found = lanes.feed(db, 1)
+        found = lanes.feed(db, 1, codex_lanes=False)
         for lane in found['lanes']:
             lane.pop('repo', None)
     for one in asking:  # Main waits two seconds for all of this, and one that hangs must not hide the others.

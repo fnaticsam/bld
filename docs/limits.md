@@ -8,6 +8,7 @@
 - **Files of other users.** If a settings file in a shared folder belongs to another user, setup or undo can replace it with a file of yours.
 - **Access lists on a Mac.** Setup and `bld join` refuse to add to or change a Claude Code or project settings file that has its own access list. They do not check when they only take out what bld added, and `bld undo` never checks. The list is then lost, and other people may be able to open the file.
 - **Sessions.** Undo ends sessions in bld’s terminals. If you open another pane in a lane’s terminal while undo runs, that pane ends too. It asks before deleting its database of messages and questions and the window’s own chats. See [removal instructions](start.md#taking-it-away).
+- **Codex.** Close all Codex lanes and uncheck Codex in `bld setup` before going back to bld 0.3.5 or earlier because those versions cannot stop programs under Codex from gaining lane rights. A program that detaches itself from Codex can bypass the block on lane messages and questions. Even when Codex works, bld can show `unknown` if the last 8 MiB of chat contain no complete turn marker, the sessions tree has more than 50,000 entries, or discovery takes longer than one second across all Codex lanes.
 - **Agent access.** An agent started inside a session, as the same user, can act as that session: it can read its messages and verify its approvals. An agent can open its own terminal and run `bld undo`. It gains no extra rights, but you lose bld until you run setup again.
 
 ## Telemetry
@@ -68,6 +69,7 @@ Run setup, service commands and undo in your own terminal. Replace `NAME` with t
 | Set up entirely in the terminal | `bld setup --terminal` |
 | Start Claude Code in an example project | `bld start finance-app ~/projects/finance-app` |
 | Open a session | `bld open NAME` |
+| Close a Codex lane | `bld close NAME` |
 | List sessions | `bld lanes` |
 | Allow or stop Claude Code answers | `bld answers on` or `bld answers off` |
 | Check, start or stop Telemetry | `bld telemetry`, `bld telemetry on` or `bld telemetry off` |

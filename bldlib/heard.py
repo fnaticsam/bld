@@ -146,6 +146,8 @@ CHAT = fields(state=one_of('read', 'empty'), identity=like(re.compile('[ -~]{1,2
 def lanes(here, said):
     found = {}
     for row in [*those(LANE, said.get('lanes'), 1000), *those(ULTIMATE, said.get('ultimates'), 100)]:
+        if row.get('agent') == 'codex':
+            continue
         found.setdefault(row['id'], {**row, 'id': f'{here}:{row["id"]}', 'host': here, 'project': f'computer/{here}'})
     return list(found.values())
 
@@ -258,7 +260,7 @@ def add_lanes(own, here, kept, now):
     seen = {row.get('session_id') for row in own['lanes']} - {None}
     room, more = ROOM - size(own), kept.get('more', 0)
     for row in kept.get('lanes', []):
-        if row.get('session_id') not in seen:
+        if row.get('agent') != 'codex' and row.get('session_id') not in seen:
             room -= size(row)
             if room > 0:
                 own['lanes'].append(row)

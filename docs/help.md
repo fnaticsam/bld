@@ -28,7 +28,8 @@ For programs: `bld phone list --json` gives each paired device that still gets i
 
 | You see | Why | What to do |
 |---|---|---|
-| A lane is missing | It was started before setup, or its hooks are off | Close that agent and start it with `bld start NAME`. Look at the line `Claude Code` in check |
+| Codex will not start or shows no chat | The program changed, or bld cannot match a lock to one chat | After a Codex update, rerun `bld setup`, then use `bld close NAME` and `bld start NAME` for each running Codex lane. Open the lane with `bld open NAME` and write there |
+| A Claude Code lane is missing | It was started before setup, or its hooks are off | Close that agent and start it with `bld start NAME`. Look at the line `Claude Code` in check |
 | "bld knows its lanes by the program ..., and that is gone" | Claude Code was removed or installed another way | Install Claude Code, then `bld setup` |
 | "bld's hooks are not in ..." | Claude Code uses another settings folder than at setup | `bld setup`, in a terminal with the `CLAUDE_CONFIG_DIR` you use |
 | "All hooks are switched off" | `disableAllHooks` is in your Claude Code settings | Take it out of the file that check names |
@@ -132,4 +133,4 @@ Lost studio-mac? Run `bld leave` here, take every key of it out of `~/.ssh/autho
 
 ## When another tool fits better
 
-Choose another tool if you want Windows, Codex today, or an app for your phone without Tailscale. bld does none of these yet.
+Choose another tool if you want Windows or an app for your phone without Tailscale. bld does none of these yet.

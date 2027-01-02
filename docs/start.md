@@ -39,7 +39,7 @@ Setup opens a page in your browser and leads you through it. Keep the terminal o
 It asks for:
 
 - your projects. Setup lists the ones it finds, and you can choose another folder of your home. In the terminal, write their numbers or names, with commas between them, or a full path like `/home/you/projects/shop`; a project outside your home that setup did not find can be named only there. It finds folders with a `.git` that Claude Code knows, that are in your terminal's folder, or that are in a usual place such as `~/projects`, `~/code` or `~/GitHub`. It does not look in Documents, Desktop or Downloads;
-- which agents you use in these projects: Claude Code, built-in Pi Durable agents or both. Codex comes later;
+- which agents you use in these projects: Claude Code, built-in Pi Durable agents and, if installed, Codex;
 - in the terminal only: a fixed port for each project's Pi Durable agent, and your Tailscale login. Take what it offers, as the page does;
 - the devices that may open bld: your phone and your laptop. A phone that is not in Tailscale yet comes later, in step 4. While Tailscale is off or not signed in on this computer, `bld setup --terminal` still goes on without a phone. **Never choose a computer that runs agents.** A program there could open bld in your name;
 - whether Claude Code lanes may use six bld commands without asking you: send, read, reply, ask, withdraw and verify. If you say no, a lane that wants to reply waits for you in its terminal;
@@ -101,7 +101,9 @@ bld start finance-app ~/projects/finance-app
 
 For a Pi Durable agent, add `--agent ultimate`.
 
-Tell the agent: "Ask me whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
+For Codex, choose it in setup and run `bld start garden --agent codex ~/projects/garden`. Use a name no other agent has. Open it with `bld open garden` and end its pane with `bld close garden`. After `bld close`, `bld start` opens a new chat, and `/resume` in Codex brings back the old one. Write in Codex itself. Check there for permission prompts because bld shows `working` and nothing appears in the Inbox. The lane stays on this computer.
+
+For Claude Code, tell the agent: "Ask me whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
 
 Something does not work? See [help](help.md).
 

@@ -1,6 +1,6 @@
 # Lanes of several computers in one window
 
-One computer has the window: the main one, called `studio-mac` here. Another one, `spare-box`, joins it. Then the window on your phone also shows the Claude Code lanes of `spare-box`: their state, chats, questions, permission requests and messages. Codex lanes and Pi Durable agents there show their name, project and state only.
+One computer has the window: the main one, called `studio-mac` here. Another one, `spare-box`, joins it. Then the window on your phone also shows the Claude Code lanes of `spare-box`: their state, chats, questions, permission requests and messages. Pi Durable agents there show their name, project and state only. Codex lanes show only on their own computer.
 
 Not yet possible from the window: starting or closing a lane on the other computer.
 

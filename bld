@@ -10,7 +10,7 @@ from bldlib import store  # noqa: E402
 
 COMMANDS = {
     'setup': 'setup', 'check': 'setup', 'undo': 'setup', 'service': 'setup',
-    'start': 'lanes', 'open': 'lanes', 'lanes': 'lanes', 'feed': 'lanes',
+    'start': 'lanes', 'open': 'lanes', 'close': 'lanes', 'lanes': 'lanes', 'feed': 'lanes',
     'send': 'messages', 'read': 'messages', 'reply': 'messages', 'verify': 'messages', 'messages': 'messages', 'health': 'messages',
     'ask': 'questions', 'withdraw': 'questions', 'answers': 'questions',
     'tell': 'owner', 'collect': 'ultimate', 'taken': 'ultimate', 'lane-message': 'ultimate',
@@ -21,6 +21,7 @@ HELP = '''bld, for you
   bld setup | check | undo        install, test and remove it
   bld setup --terminal            the same setup, with its questions in the terminal
   bld start NAME | open NAME      start a lane, or look at it
+  bld close NAME                  close a Codex lane
   bld lanes                       what is running
   bld answers on | off            let your phone answer Claude Code
   bld telemetry [on | off]        show counts from this computer in the window

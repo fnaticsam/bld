@@ -7,12 +7,90 @@ import unittest
 from unittest import mock
 
 import tests  # The guard, before all of bld.
-from bldlib import changes, lanes, store
+from bldlib import changes, codex, lanes, messages, store
 
 MINE, THEIRS = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
 
 
 class Lanes(unittest.TestCase):
+    def test_codex_has_no_mail_or_lane_authority(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home), store.notebook() as db, \
+                mock.patch.multiple(lanes.procs, born=lambda pid: str(pid), ancestors=lambda pid=None: [42] if pid else [43, 42]):
+            lanes._save_lane(db, 'garden', 'codex', 'garden', home, True)
+            lanes.register(db, 'claude', MINE, 43, home, 'shop')
+            db.execute("INSERT INTO starts VALUES ('garden', 42, '42')")
+            for sender in ('lane', 'owner', 'forwarded', 'owner_answer'):
+                for kind in ('note', 'question', 'result'):
+                    with self.assertRaisesRegex(store.Refused, 'Write in Codex itself'):
+                        messages.save(db, sender, 'hello', 'garden', type=kind, reply_to='first', repeat_key='again')
+            self.assertFalse(db.execute('SELECT 1 FROM messages').fetchone())
+            with self.assertRaisesRegex(store.Refused, 'Codex'):
+                lanes.current(db)
+            with self.assertRaisesRegex(store.Refused, 'Codex'):
+                lanes.register(db, 'claude', THEIRS, 44, home, 'other')
+            self.assertFalse(db.execute('SELECT 1 FROM sessions WHERE pid = 44').fetchone())
+
+    def test_long_codex_turn(self):
+        with tempfile.TemporaryFile() as chat:
+            chat.write(b'{"type":"event_msg","payload":{"type":"task_started"}}\n')
+            chat.write(b'{}\n' * ((512 * 1024 - 80) // 3))
+            chat.write(b'{"type":"event_msg","payload":{"type":"task_complete"}}')
+            chat.flush()
+            self.assertEqual(codex._state(chat), 'working')
+            chat.seek(0, os.SEEK_END)
+            chat.write(b'\n')
+            chat.flush()
+            self.assertEqual(codex._state(chat), 'idle')
+            chat.seek(9 * 1024 * 1024)
+            chat.write(b'\n')
+            chat.flush()
+            self.assertEqual(codex._state(chat), 'unknown')
+
+    def test_latest_held_chat(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = os.path.realpath(folder)
+            os.makedirs(home + '/sessions/2026/12/31')
+            files = []
+            for index, chat in enumerate((MINE, THEIRS)):
+                lock = home + '/' + chat + '.lock'
+                open(lock, 'w').close()
+                files.append((lock, os.stat(lock).st_ino))
+                path = home + '/sessions/2026/12/31/rollout-time-' + chat + '.jsonl'
+                with open(path, 'w') as file:
+                    file.write('{"type":"session_meta","payload":{"source":"cli"}}\n')
+                    for marker in ('task_started', 'turn_aborted'):
+                        file.write('{"type":"event_msg","payload":{"type":"' + marker + '"}}\n')
+                os.utime(path, (index, index))
+            with mock.patch.object(codex, '_files', return_value=files), mock.patch.multiple(lanes.procs, program=lambda _: '/codex', born=lambda _: '1'), \
+                    mock.patch.multiple(lanes, _claude_sessions=lambda _: [], _setup=lambda _: {'home': home}), mock.patch.dict(os.environ, BLD_HOME=home), store.notebook() as db:
+                lanes._save_lane(db, 'garden', 'codex', 'garden', home, True)
+                db.execute("INSERT INTO starts VALUES ('garden', 42, '1')")
+                row, = lanes.feed(db)['lanes']
+                self.assertEqual((row['session_id'], row['thread_id'], row['state']), (THEIRS, THEIRS, 'idle'))
+                with open(path, 'w') as file:
+                    file.write('{"type":"session_meta","payload":{"source":{"subagent":"review"}}}\n')
+                with self.subTest('subagent'):
+                    row, = lanes.feed(db)['lanes']
+                    self.assertEqual(row.get('thread_id'), MINE)
+                os.unlink(path)
+                with self.subTest('new chat'):
+                    row, = lanes.feed(db)['lanes']
+                    self.assertEqual((row.get('thread_id'), row.get('session_id'), row['state']), (None, None, 'unknown'))
+
+    def test_ultimate_default_name(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home), store.notebook() as db, \
+                mock.patch.object(lanes.procs, 'born', return_value='1'):
+            folder = home + '/garden'
+            lanes._save_lane(db, 'one', 'codex', 'garden', folder, True)
+            with self.assertRaisesRegex(store.Refused, 'belongs to'):
+                lanes.register(db, 'ultimate', MINE, 42, folder, 'garden')
+            lane = lanes.register(db, 'ultimate', MINE, 42, folder)
+            self.assertEqual(lanes.find(db, lane)['name'], 'garden-pi')
+            lanes.register(db, 'ultimate', MINE, 42, folder, 'new')
+            self.assertEqual(lanes.find(db, lane)['name'], 'garden-pi')
+            other = lanes.register(db, 'ultimate', THEIRS, 43, home + '/other/garden')
+            self.assertEqual(lanes.find(db, other)['name'], 'garden-pi-2')
+
     def test_only_a_released_pane_runs_its_agent(self):
         with tempfile.TemporaryDirectory() as home:
             tmux, waited, ran = (home + '/' + name for name in ('tmux', 'waited', 'ran'))
@@ -41,7 +119,7 @@ class Lanes(unittest.TestCase):
     def test_start_uses_the_changes_lock_until_the_lane_is_noted(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {'BLD_HOME': home}), \
                 mock.patch.multiple(lanes, _program=lambda _: '/codex', _runs=mock.Mock(), _run=mock.DEFAULT, live=lambda *_: not changes._alone and lanes._run.called) as fake, \
-                mock.patch.object(changes, '_holder', return_value=('bld undo', 'end it')) as holder:
+                mock.patch.object(codex, 'command', return_value=['/codex']), mock.patch.object(changes, '_holder', return_value=('bld undo', 'end it')) as holder:
             fake['_run'].side_effect = lambda *_: self.assertTrue(changes._alone)
             lanes._runs.side_effect = lambda _: not changes._alone and fake['_run'].called
             with mock.patch.object(changes.fcntl, 'flock', side_effect=BlockingIOError), self.assertRaisesRegex(store.Refused, 'bld undo is at work'):

@@ -813,7 +813,7 @@ class PageWay:
         start = None
         if len(answers['projects']) > 1:
             folder = answers['projects'][1]['folder']
-            agent = [] if 'claude' in answers['agents'] else ['--agent', 'ultimate']
+            agent = [] if 'claude' in answers['agents'] else ['--agent', lanes._first_of(answers)[1]]
             start = ' '.join(map(shlex.quote, ['bld', 'start', os.path.basename(folder), *agent, folder]))
         self._show(screen='done', terminal=None, commands={**self.state['commands'], 'start': start})
         self._reply()
