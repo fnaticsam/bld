@@ -324,11 +324,20 @@ def answering(db):
             'expires_at': store.stamp(until) if until else None, 'reason': reason, 'text': _may_answer(until)}
 
 
+def codex_allowed(until):
+    try:
+        with open(os.path.join(store.home(), 'codex-answers'), opener=store.no_wait) as file:
+            return until > time.time() and file.read(64) == str(until)
+    except (OSError, UnicodeError):
+        return False
+
+
 def _may_answer(until):
     if until <= time.time():
-        return 'Your phone can read, but not answer Claude Code.'
+        return 'Your phone can read, but not answer Claude Code or Codex.'
     since, end = time.localtime(until - ANSWERING_LIFE), time.localtime(until)
-    return f'Your phone may answer Claude Code since {since.tm_mday} {time.strftime("%b, %H:%M", since)}, until {end.tm_mday} {time.strftime("%b", end)}.'
+    agents = 'Claude Code and local Codex permission requests' if codex_allowed(until) else 'Claude Code only'
+    return f'Your phone may answer {agents} since {since.tm_mday} {time.strftime("%b, %H:%M", since)}, until {end.tm_mday} {time.strftime("%b", end)}.'
 
 
 def _is_agent(arguments):
@@ -348,9 +357,13 @@ def _by_owner(db):
         return False
 
 
-def _switch(db, on):
+def _switch(db, on, codex=False):
     with store.write(db):
-        db.execute('INSERT OR REPLACE INTO switch VALUES (1, ?)', (time.time() + ANSWERING_LIFE if on else 0,))
+        until = time.time() + ANSWERING_LIFE if on else 0
+        if on and codex:
+            from bldlib import changes
+            changes.write(os.path.join(store.home(), 'codex-answers'), str(until))
+        db.execute('INSERT OR REPLACE INTO switch VALUES (1, ?)', (until,))
 
 
 def allow_answers():
@@ -361,10 +374,10 @@ def allow_answers():
             return True
         if not _by_owner(db):
             raise store.Refused('owner_only', 'Only the owner can switch this. In a terminal of your own, run: bld answers on')
-        print('\nMay your phone answer Claude Code, for 30 days? Stop it any time with: bld answers off')
+        print('\nMay your phone answer Claude Code and local Codex permission requests for 30 days? Stop it any time with: bld answers off')
         on = setup._yes('Let it answer?', 'n')
         if on:
-            _switch(db, True)
+            _switch(db, True, codex=True)
     return on
 
 
@@ -376,7 +389,7 @@ def command_answers(arguments):
         setup._only_owner(f'bld answers {arguments[0]}')
     with store.notebook() as db:
         if arguments:
-            _switch(db, arguments == ['on'])
+            _switch(db, arguments == ['on'], codex=True)
         state = answering(db)
     print(state['text'], 'Stop it with: bld answers off' if state['enabled'] else 'Allow it for 30 days with: bld answers on')
 

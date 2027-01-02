@@ -25,13 +25,13 @@ from bldlib import changes, check, codex, lanes, messages, phone, procs, questio
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = 'd22ba2783c8c64419ed80b672ea37eedacf88b09'
+WINDOW_COMMIT = '8147ff80e36896a1ac768b0e645ce2cbc7cf1a54'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
 FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry', 'gemini', 'lane-starts'
 KEEPS = 'notebook.sqlite3', 'notebook.sqlite3-wal', 'notebook.sqlite3-shm', 'errors.log', 'pictures'
 LAST = 'backups', 'settings.json', 'program', 'setup.json'  # Undo needs these to go on after a failure.
-NAMES = {*FOLDERS, *KEEPS, *LAST, 'window.log', 'cards-read', 'lanes', 'main.json', 'main.word', 'far.log', 'far.log.old', 'far.lock'}
+NAMES = {*FOLDERS, *KEEPS, *LAST, 'window.log', 'cards-read', 'codex-answers', 'codex-read', 'lanes', 'main.json', 'main.word', 'far.log', 'far.log.old', 'far.lock'}
 SKILLS = {  # Each skill's name, its folder in the program, and what it does.
     'grill-me': ('skills/grill-me', 'asks you the few questions that decide a build, before work starts'),
     'quiet-ui': ('skills/quiet-ui', 'makes screens calmer, without losing their charts, colour or character'),
@@ -131,7 +131,7 @@ def _own_names(log):
     else:
         made = set()
         if _own_notebook():
-            made = {name for name in here & {*KEEPS, 'cards-read', 'lanes'} if (lanes.own_server() if name == 'lanes' else _is(name))}
+            made = {name for name in here & {*KEEPS, 'cards-read', 'codex-answers', 'codex-read', 'lanes'} if (lanes.own_server() if name == 'lanes' else _is(name))}
             made.update(_mcp_files(here))
         others = here - made
         if 'user' in others and _own_user():
@@ -1197,6 +1197,27 @@ def _claude_settings():
     return path
 
 
+CODEX_TRUST = 'In Codex, open /hooks and trust the bld permission hook to answer from your phone.'
+
+
+def _codex_hooks(saved):
+    path = os.path.join(saved['home'], 'hooks.json')
+    if os.path.islink(path):
+        raise changes.unclear(path, 'Codex hooks must be a regular file. Replace the link or leave Codex out of setup.')
+    hooks = changes.read_json(path).get('hooks', {})
+    changes.need(path, isinstance(hooks, dict), 'hooks', 'an object')
+    groups = hooks.get('PermissionRequest', [])
+    changes.need(path, isinstance(groups, list) and all(isinstance(g, dict) and isinstance(g.get('hooks'), list) for g in groups),
+                 'PermissionRequest', 'a list of hook groups')
+    command = shlex.join(['exec', '/usr/bin/env', 'BLD_HOME=' + _in_home(), sys.executable, '-IS',
+                          _in_home('program/bld'), 'hook', 'codex', 'PermissionRequest'])
+    if not command.isprintable():
+        raise changes.unclear(path, 'Choose Python and bld paths without hidden characters.')
+    hook = dict(type='command', command=command, timeout=600,
+                statusMessage='If bld is waiting on your phone, press any key to answer here.')
+    return 'Codex', 'json', path, [[['hooks', 'PermissionRequest[]'], {'hooks': [hook]}]]
+
+
 def _gemini_hooks(saved):
     from bldlib.gemini import STATES
     path = os.path.join(saved['home'], '.gemini', 'settings.json')
@@ -1251,6 +1272,8 @@ def _plan(answers, log):
     for group, path, target in _skill_links(answers, log)[0]:
         add(group, 'link', path, target)
     steps = [] if only_joined else [lambda: _window_settings(answers, True)]
+    if 'codex' in answers['agents']:
+        steps.append(lambda: add(*_codex_hooks(answers['codex'])))
     if 'gemini' in answers['agents']:
         steps.append(lambda: add(*_gemini_hooks(answers['gemini'])))
     if 'claude' in answers['agents'] or _joined():
@@ -1363,7 +1386,7 @@ def _rows(plan, dropped, inside, log):
     """The same list for the page. Only a service file comes with its text: settings can hold keys of the person's."""
     groups = {**{one['path']: one['group'] for one in plan}, **{path: log['paths'][path]['group'] for path in dropped}}
     texts = {one['path']: _what(one)[1] for one in plan}
-    return [{'group': "In bld's own folder" if (path + '/').startswith(_in_home() + '/') else groups[path] if groups.get(path) in (CLAUDE, ULTIMATE, 'Gemini') else 'On this computer',
+    return [{'group': "In bld's own folder" if (path + '/').startswith(_in_home() + '/') else groups[path] if groups.get(path) in (CLAUDE, ULTIMATE, 'Gemini', 'Codex') else 'On this computer',
              'path': _line(_short(path)), 'what': _line(what), 'text': texts.get(path) or None} for path, what, _ in _paths(plan, dropped, inside, log)]
 
 
@@ -1473,7 +1496,7 @@ def _what(change):
         note = ('Gemini hooks report the chat and lane state. These replace any earlier bld hooks. BeforeAgent adds messages to the next prompt. '
                 'AfterAgent starts another turn for waiting messages. bld cannot wake idle Gemini. '
                 'With bld answers on, the window can send Gemini notes, never approvals. '
-                if change.get('group') == 'Gemini' else '')
+                if change.get('group') == 'Gemini' else CODEX_TRUST + ' ' if change.get('group') == 'Codex' else '')
         return note + changes.difference(change['path'], change['value']), ''
     if change['kind'] == 'file':
         if services.telemetry_job(change['path']):
@@ -1979,7 +2002,8 @@ def _carry_out(way, prepared, old, listed=None):
             for text in filter(None, changes.put_back(path, log)):
                 print(text)
     results = {group: _make_group(group, plan, log) for group in
-               [SHARED] + [CLAUDE] * ('claude' in answers['agents']) + [ULTIMATE] * ('ultimate' in answers['agents']) + ['Gemini'] * ('gemini' in answers['agents'])}
+               [SHARED] + [CLAUDE] * ('claude' in answers['agents']) + [ULTIMATE] * ('ultimate' in answers['agents']) +
+               [a.title() for a in ('gemini', 'codex') if a in answers['agents']]}
     if on:
         try:
             if problem or _make_group(telemetry.GROUP, plan, log):
@@ -2018,9 +2042,11 @@ def _carry_out(way, prepared, old, listed=None):
     for group, problem in results.items():
         print(f'{"Pi Durable agent" if group == ULTIMATE else group}: {"ready" if problem is None else "failed. " + problem}')
     if not any(results.values()):
+        if 'codex' in answers['agents']:
+            print(CODEX_TRUST, 'Run bld answers on again if you allowed Claude Code only.')
         inside = answers['devices'] and not services.MAC  # On Linux a chosen device is in already.
         store.stopped = ('bld is set up.' + ('' if inside else ' For your phone, run: bld phone add.')
-                         + (' To let your phone answer Claude Code, run: bld answers on' if 'claude' in answers['agents'] else ''))
+                         + (' To let your phone answer, run: bld answers on' if {'claude', 'codex'}.intersection(answers['agents']) else ''))
     _finish(way, answers, log, results)
     return 1 if any(results.values()) else 0
 

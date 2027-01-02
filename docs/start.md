@@ -86,7 +86,7 @@ Setup ends with a list, "Left for you". `bld check` shows it again.
 
 ## 5. Your first question
 
-To answer Claude Code or send Gemini a message from the window, turn on phone answers. If you did not do that in setup, type this yourself in a terminal without an agent.
+To answer Claude Code, answer local Codex permission requests or send Gemini a message from the window, turn on phone answers. If you did not do that in setup, type this yourself in a terminal without an agent.
 
 ```sh
 bld answers on
@@ -106,7 +106,11 @@ bld start finance-app ~/projects/finance-app
 
 For a Pi Durable agent, add `--agent ultimate`.
 
-For Codex, choose it in setup and run `bld start garden --agent codex ~/projects/garden`. Use a name no other agent has. Open it with `bld open garden` and end its pane with `bld close garden`. After `bld close`, `bld start` opens a new chat, and `/resume` in Codex brings back the old one. Write in Codex itself. Check there for permission prompts because bld shows `working` and nothing appears in the Inbox. On a joined computer, the main window can show the lane and read its current chat while it runs.
+For Codex, choose it in setup and run `bld start garden --agent codex ~/projects/garden`. Use a name no other agent has. Open it with `bld open garden` and end its pane with `bld close garden`. After `bld close`, `bld start` opens a new chat, and `/resume` in Codex brings back the old one. Write in Codex itself. On a joined computer, the main window can show the lane and read its current chat while it runs.
+
+Setup adds one permission hook to `$CODEX_HOME/hooks.json` (normally `~/.codex/hooks.json`). In Codex, open `/hooks` and trust the bld permission hook to answer from your phone. Until then, answer in Codex as usual. If you turned answers on before this update, run `bld answers on` again. It lasts 30 days.
+
+When you’re away, the Inbox can show the request first. Tap **Yes, once** or **No**. To answer in the terminal instead, attach to the lane or press any key there. Check the chat to see what Codex did.
 
 For Gemini CLI, choose Gemini in setup. Run setup again if you used 0.3.10, then restart Gemini. It shows the hooks it will add to `~/.gemini/settings.json` and backs up the file first. If you use `GEMINI_CLI_HOME`, set it before setup. It names the folder containing `.gemini`.
 

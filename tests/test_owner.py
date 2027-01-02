@@ -26,6 +26,46 @@ class Owner(unittest.TestCase):
     def answer(self, key=1):
         return terminal.answer(self.db, 'i', 'permission', self.revision, 'l', SESSION, ME, KEY % key, '{"answer":"yes"}')
 
+    def test_codex_permissions(self):
+        from bldlib import codex, hook, lanes
+        pid, home = os.getppid(), os.path.realpath(store.home())
+        self.db.execute("UPDATE items SET state = 'ended', hook_pid = NULL")
+        os.mkdir(home + '/sessions')
+        lock, path = f'{home}/{SESSION}.lock', f'{home}/sessions/rollout-time-{SESSION}.jsonl'
+        terminal.Path(lock).touch()
+        terminal.Path(path).write_text(json.dumps(dict(type='session_meta', payload=dict(id=SESSION, source='cli'))))
+        lanes._save_lane(self.db, 'garden', 'codex', 'garden', home, True)
+        self.db.execute("INSERT INTO starts VALUES ('garden', ?, '1')", (pid,))
+        event = dict(session_id=SESSION, transcript_path=path, cwd=home, tool_name='Bash', tool_input=dict(command='pwd'))
+        def ask():
+            with mock.patch('sys.stdin', io.StringIO(json.dumps(event))), contextlib.redirect_stdout(io.StringIO()) as out:
+                hook.command_hook(['codex', 'PermissionRequest'])
+                return json.loads(out.getvalue())['hookSpecificOutput']['decision']['behavior'] if out.getvalue() else None
+        def wait(seconds):
+            card, = [c for c in terminal.cards(self.db)['permissions'] if c['lane'] == 'garden']
+            self.assertFalse(here.return_value)
+            if choice != 'key':
+                terminal.answer(self.db, card['id'], 'permission', card['revision'], 'garden', SESSION, ME, store.new_id(),
+                                json.dumps(dict(answer='yes' if choice == 'race' else choice)))
+            if choice in ('key', 'race'):
+                here.return_value = ['owner']
+        with mock.patch.multiple(procs, born=lambda _: '1', parent=lambda _: pid, program=lambda _: '/codex'), \
+                mock.patch.object(codex, '_files', return_value=[(lock, os.stat(lock).st_ino)]), \
+                mock.patch.multiple(lanes, _setup=lambda _: {'home': home}, _matching_pane=lambda *_: '%1'), \
+                mock.patch.object(terminal, '_onlookers', return_value=[]) as here, mock.patch.object(terminal, '_fits', return_value=True), \
+                mock.patch.object(time, 'sleep', wait), mock.patch.object(terminal.signal, 'signal'):
+            terminal._listened(now=True, codex=True)
+            self.assertIsNone(ask())
+            questions._switch(self.db, True, codex=True)
+            with mock.patch.object(os, 'getppid', return_value=pid + 1):
+                self.assertIsNone(ask())
+            here.assert_not_called()
+            for choice, expected in [('yes', 'allow'), ('no', 'deny'), ('key', None), ('race', None)]:
+                here.return_value = []
+                self.assertEqual(ask(), expected)
+                self.assertEqual(terminal.cards(self.db)['ended'][0]['how'], 'passed' if expected else 'handed_over')
+            self.assertEqual(self.db.execute('SELECT count(*) FROM answers WHERE used IS NOT NULL').fetchone()[0], 2)
+
     def test_terminal_only_cards_and_tool_summaries_keep_the_lane(self):
         body = store.as_json({'card': {'terminal_only': 'quotes', 'tool': 'Bash'}, 'held': False})
         with mock.patch.object(caller, 'who', return_value=None):

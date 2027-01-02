@@ -423,8 +423,8 @@ const SCREENS = {
       main: over ? { label: 'Get a new code', act: 'code' } : null, wait: shown ? 'Waiting for your phone' : 'Waiting for your terminal', act: under('Back', 'back'), note: skip }
   },
 
-  allow: () => ({ step: 10, c: 'green', t: 'Let it answer', h: S.s.phone.needs_code ? 'Paired. May it answer Claude Code, too?' : 'May it answer Claude Code, too?', p: 'It can read already. Your yes in the terminal lets it answer for 30 days.', art: html`${face('wide')}<em class="ask up">?</em>${face('tall')}`,
-    work: html`<div class="beside"><div>${box(['May your phone answer Claude Code, for 30 days?', '', 'Stop it any time with: bld answers off', '', 'Let it answer? (y/n)'])}</div>${phone('inbox')}</div>`, wait: 'Waiting for your terminal' }),
+  allow: () => ({ step: 10, c: 'green', t: 'Let it answer', h: S.s.phone.needs_code ? 'Paired. May it answer Claude Code and local Codex permissions?' : 'May it answer Claude Code and local Codex permissions?', p: 'It can read already. Your yes in the terminal lets it answer for 30 days.', art: html`${face('wide')}<em class="ask up">?</em>${face('tall')}`,
+    work: html`<div class="beside"><div>${box(['May your phone answer Claude Code and local Codex permission requests for 30 days?', '', 'Stop it any time with: bld answers off', '', 'Let it answer? (y/n)'])}</div>${phone('inbox')}</div>`, wait: 'Waiting for your terminal' }),
 
   question() {
     const { name, is, answer, open: command, say } = S.s.lane, off = is === 'off', asks = is === 'asks', done = is === 'answered', failed = is === 'failed', runs = !off && !asks && !done && !failed

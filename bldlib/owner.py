@@ -156,6 +156,7 @@ def _parse(arguments):
     parser.add_argument('verb', choices=('cards', '_cards', 'send', 'confirm', 'status', 'close'))
     for name in ('actor', 'lane', 'session', 'key', 'prompt', 'permission', 'revision', 'approves'):
         parser.add_argument('--' + name)
+    parser.add_argument('--codex', action='store_true')
     parser.add_argument('--confirmed', action='store_true')
     parser.add_argument('--forwarded', action='store_true')
     return parser.parse_args(arguments)
@@ -232,7 +233,7 @@ def window(arguments):
 
     def here(db, asked):
         if asked.verb == 'cards':
-            return terminal.cards(db)
+            return terminal.cards(db, codex=asked.codex)
         if asked.verb == '_cards':
             return {'v': 1, 'permissions': terminal.open_permissions(db)}
         return _status(db, asked.key) if asked.verb == 'status' else _send(db, asked)

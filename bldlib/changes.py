@@ -98,7 +98,7 @@ def _hook_text(path, old, settings):
     text = original[:start] + edit(start, settings) + original[decode(start)[1]:]
     if decoder.decode(_uncomment(text)) == settings:
         return text
-    raise unclear(path, 'could not preserve Gemini settings. Nothing was written.')
+    raise unclear(path, 'could not preserve the other hooks. Nothing was written.')
 
 
 def read_json(path, exact=False, comments=False):
@@ -514,10 +514,10 @@ def finish(change, log):
             same = entry and _ours(path, entry) == 'same'
             lost = same and unusable(path, entry)  # From another text than the one that was copied, what the owner had would go.
             base = _saved(entry) if same and not lost else path
-            gemini = change.get('group') == 'Gemini'
-            settings = read_json(base, exact=True, comments=gemini) if base else {}
+            hooks = change.get('group') in ('Gemini', 'Codex')
+            settings = read_json(base, exact=True, comments=change.get('group') == 'Gemini') if base else {}
             old = _bytes(base).decode() if base and os.path.exists(base) else ''
-            if gemini and entry and base == path:
+            if hooks and entry and base == path:
                 for one in entry['value']:
                     if one not in value and _holds(settings, *one):
                         _take(settings, {}, *one)
@@ -525,7 +525,7 @@ def finish(change, log):
             for keys, item in missing:
                 _add(settings, keys, item)
             indent = re.match(r'\s*\{\s*?\n([ \t]+)"', old)
-            if gemini and missing:
+            if hooks and missing:
                 text = _hook_text(path, old, settings)
             else:
                 text = _settings_text(settings, indent.group(1) if indent else 2) + '\n' if missing else old
@@ -753,7 +753,7 @@ def _take_out(path, entry, saved):
         number, copied = number + 1, f'{path}.before-undo-{number + 1}'
     copy(path, copied, None, True)  # The owner may close the file just now.
     expected = hashlib.sha256(old).hexdigest()
-    if (settings or saved) and entry.get('group') == 'Gemini':
+    if (settings or saved) and entry.get('group') in ('Gemini', 'Codex'):
         write(path, _hook_text(path, text, settings), expected)
     elif settings or saved:
         indent = re.match(r'\s*\{\s*?\n([ \t]+)"', text)

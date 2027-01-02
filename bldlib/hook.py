@@ -22,11 +22,15 @@ STEPS = {
 
 def command_hook(arguments):
     provider, name = arguments
+    if provider == 'codex' and name != 'PermissionRequest':
+        return 0
     if name not in STEPS:
         print('bld: this is not one of the hooks bld knows.', file=sys.stderr)
         return 1  # Never 2: an agent would read that as "block this".
     try:
         event = json.loads(sys.stdin.read())
+        if not isinstance(event, dict) or event.get('hook_event_name', name) != name:
+            return 0
     except ValueError as error:
         store.note_error(f'hook {name}', error)
         return 0
@@ -47,7 +51,10 @@ def command_hook(arguments):
     if output:
         print(json.dumps({'hookSpecificOutput': {'hookEventName': event.get('hook_event_name', name), **output}}), flush=True)
         try:
-            importlib.import_module('bldlib.messages').arrived()  # Only now is a message counted as read.
+            if provider == 'codex':
+                importlib.import_module('bldlib.terminal').passed(event['_claimed'])
+            else:
+                importlib.import_module('bldlib.messages').arrived()  # Only now is a message counted as read.
         except Exception as error:
             store.note_error('hook arrived', error)
     return code

@@ -8,7 +8,7 @@ Use a Linux computer or Mac that stays on. Close your terminal and they keep wor
 
 - **Claude Code** works today.
 - **Pi Durable agents** come with bld. On the command line they are called `ultimate`.
-- **Codex** shows its state and current chat in the window, including on joined computers. Write in Codex itself.
+- **Codex** shows its state and current chat in the window, including on joined computers. Write in Codex itself. On the computer with the window, your phone can answer a permission request while you’re away.
 - **Gemini CLI** shows its state and current chat in the window, including on [joined computers](docs/computers.md). On its own computer it also takes messages from the window and from other lanes. An idle Gemini gets them at your next prompt. Give permission in Gemini itself.
 
 **Early version.** Nobody outside the project has audited its security. Read what setup shows you before you say yes.
@@ -44,6 +44,7 @@ Choose your projects in the browser. Keep the terminal open. Setup shows every c
 - **Start a lane.** This is off by default. Turn it on in `bld setup` to let an admitted phone start Claude Code, Codex or Gemini with **+**. Only the agents and folders you chose on the main computer are available.
 - **Access.** Only devices you let in can open the window over your own Tailscale network. No public address. No account with us.
 - **Claude Code.** Your phone can read immediately. It can answer only after you say yes in a terminal. Approve during setup or run `bld answers on`. For a joined computer, run `bld join` there. Permission lasts 30 days.
+- **Codex.** In Codex, open `/hooks` and trust the bld permission hook to answer from your phone. Run `bld answers on` again if you allowed Claude Code only. Press any key in the lane to answer there instead.
 - **Pi Durable agents** have no such switch. A device you let in can answer them, write to them and pause them immediately.
 
 Read the [security limits](docs/limits.md), including what other programs on your computer can do.

@@ -287,3 +287,23 @@ def discover(starts, views, end):
                         views[lane] = pid, chat, state, info.st_mtime
         except (OSError, ValueError, subprocess.SubprocessError):
             continue
+
+
+def permission_lane(db, event):
+    """Only a hook exec'd by the native process with this chat open, including behind the Node launcher."""
+    from bldlib import lanes
+    parent, home = os.getppid(), _home()
+    if not home or event.get('agent_id') is not None or event.get('agent_type') is not None:
+        return
+    found = db.execute('SELECT lane, name FROM starts JOIN lanes ON lane = lanes.id WHERE pid IN (?, ?)',
+                       (parent, procs.parent(parent))).fetchall()
+    if len(found) != 1:
+        return
+    row = found[0]
+    start = _start(db, row['lane'])
+    if _native(start[0]) != parent:
+        return
+    with _rollout(*start, home, _index(home, time.monotonic() + 2)) as (_, chat, info, binding):
+        if (binding[0], chat, binding[3]) == (parent, event['session_id'], event['transcript_path']):
+            return dict(lane=row['lane'], name=row['name'], pid=start[0], started=start[1], id=chat,
+                        identity=(binding[:3], info.st_dev, info.st_ino))

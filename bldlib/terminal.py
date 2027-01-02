@@ -1,4 +1,4 @@
-"""Questions and permission requests that are open in Claude Code's own terminal, answered from the phone.
+"""Questions and permission requests that are asked by Claude Code and Codex, answered from the phone.
 
 A hook waits beside the open dialog. Whoever answers first wins, and a hook that gives up leaves the dialog alone.
 A permission is allowed for this one call or denied. Never a rule, a mode or a changed input.
@@ -55,13 +55,15 @@ def hides(text):
         unicodedata.category(one) == 'Zs' and one != ' ' for one in text)
 
 
-def answering(db):
-    return db.execute('SELECT 1 FROM switch WHERE answering_until > ?', (time.time(),)).fetchone() is not None
+def answering(db, codex=False):
+    from bldlib.questions import codex_allowed
+    row = db.execute('SELECT answering_until FROM switch WHERE answering_until > ?', (time.time(),)).fetchone()
+    return row is not None and (not codex or codex_allowed(row[0]))
 
 
-def _listened(now=False):
+def _listened(now=False, codex=False):
     """Whether the window has lately read the cards and could send an answer. `now` notes that it does."""
-    path = os.path.join(store.home(), 'cards-read')
+    path = os.path.join(store.home(), 'codex-read' if codex else 'cards-read')
     if now:
         os.close(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600))
         os.utime(path)
@@ -238,29 +240,44 @@ def _claim(db, session, item, revision):
     every program of one user account can write that user's files.
     """
     with store.write(db):
-        row = db.execute("SELECT answers.* FROM answers JOIN items ON items.id = item WHERE item = ? AND state = 'answered'",
-                         (item,)).fetchone()
-        if (row is None or row['revision'] != revision or row['used'] is not None or not answering(db)
-                or not -2 < time.time() - row['created'] < IN_TIME):
-            return None
-        db.execute('UPDATE answers SET used = ? WHERE key = ?', (time.time(), row['key']))
-        _asking(db, session, item, False)
+        row = _take(db, item, revision)
+        if row:
+            _asking(db, session, item, False)
         return row
 
 
-def _onlookers():
-    """The tmux clients of whoever is at this lane's terminal, or None when bld cannot tell them anything."""
-    pane = os.environ.get('TMUX_PANE', '')
-    if os.environ.get('TMUX', '').split(',')[0] != lanes._socket() or not re.fullmatch('%[0-9]+', pane):
+def _take(db, item, revision, codex=False):
+    row = db.execute("SELECT answers.* FROM answers JOIN items ON items.id = item WHERE item = ? AND state = 'answered' AND items.revision = answers.revision",
+                     (item,)).fetchone()
+    if (row is None or row['revision'] != revision or row['used'] is not None or not answering(db, codex)
+            or codex and row['choices'] not in ('["yes"]', '["no"]')
+            or not -2 < time.time() - row['created'] < IN_TIME):
         return None
+    db.execute('UPDATE answers SET used = ? WHERE key = ?', (time.time(), row['key']))
+    return row
+
+
+def _onlookers(pane=None, watching=None):
+    """The tmux clients of whoever is at this lane's terminal, or None when bld cannot tell them anything."""
+    if pane is None:
+        pane = os.environ.get('TMUX_PANE', '')
+        if os.environ.get('TMUX', '').split(',')[0] != lanes._socket() or not re.fullmatch('%[0-9]+', pane):
+            return None
     try:
         seen = subprocess.run([*lanes._tmux(), 'display-message', '-p', '-t', pane, '#{window_id}', ';', 'list-clients', '-F',
                                '#{window_id} #{client_activity} #{client_flags} #{client_name}'], stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True, text=True).stdout
         window, *clients = seen.splitlines()
+        if not re.fullmatch('@[0-9]+', window):
+            return None
         clients = [client.split(' ', 3) for client in clients]
+        here = {name: int(active) for shown, active, flags, name in clients if shown == window}
+        if watching is not None:
+            if watching and any(watching[0].get(name) != active for name, active in here.items()):
+                return list(here)
+            watching[:] = [here]
         return [name for shown, active, flags, name in clients
-                if shown == window and 'focused' in flags.split(',') and time.time() - int(active) < AT_IT]
+                if shown == window and 'focused' in flags.split(',') and time.time() - here[name] < AT_IT]
     except (OSError, ValueError, Refused, subprocess.SubprocessError):
         return None
 
@@ -274,6 +291,83 @@ def _say_where(clients):
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
         except (OSError, Refused, subprocess.SubprocessError):
             pass
+
+
+def _fits(card):
+    """Run the installed window's own filter before holding a request it would redact."""
+    release = Path(store.home()) / 'window' / lanes._setup('commit')
+    check = """import {hideSecrets, hideField} from './lib/hide-secrets.shared.ts';
+import {readFileSync} from 'node:fs';
+const {tool, folder, fields} = JSON.parse(readFileSync(0, 'utf8'))
+if ([tool, folder].some(s => s !== hideSecrets(s)) ||
+    fields.some(({name, text}) => name !== hideSecrets(name) || text !== hideField(name, text))) process.exit(1)"""
+    return subprocess.run([os.path.join(store.home(), 'user/bin/node'), '--input-type=module', '-e', check],
+                          input=json.dumps(card), text=True, cwd=release, env={}, capture_output=True, timeout=2).returncode == 0
+
+
+def _post(db, item, revision, kind, lane, text, asking):
+    with store.write(db):
+        db.execute('INSERT INTO items (id, revision, kind, lane, session, body, state, hook_pid, hook_started, '
+                   "created) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+                   (item, revision, kind, lane['lane'], lane['id'], text, os.getpid(), procs.born(os.getpid()), time.time()))
+        if asking:
+            _asking(db, lane['id'], item, True)
+
+
+def _before(event, card):
+    from bldlib import codex
+    end, parent, watching = time.monotonic() + 540, os.getppid(), []
+    answer = None
+
+    def ready():
+        return not store.unsure and time.monotonic() < end and answering(db, True) and _listened(codex=True)
+
+    with store.notebook() as db:
+        if card['terminal_only'] or not card['fields'] or not card['folder'] or not ready():
+            return
+        lane = codex.permission_lane(db, event)
+        if not lane:
+            return
+        pane = lanes._matching_pane(lanes._terminal(lane['lane'], lane['name']), lane)
+        if not pane or _onlookers(pane, watching) != [] or not _fits(card) or not ready():
+            return
+        text = store.as_json(dict(card=card, codex=True, held=False, helper=None))
+        item = store.new_id()
+        revision = _revision(item, lane['id'], text)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            _post(db, item, revision, 'permission', lane, text, False)
+            while True:
+                time.sleep(0.5)
+                row = db.execute('SELECT state, revision, body FROM items WHERE id = ?', (item,)).fetchone()
+                if not row or (row['revision'], row['body']) != (revision, text):
+                    break
+                if row['state'] != 'open' or os.getppid() != parent or _onlookers(pane, watching) != [] or not ready():
+                    break
+            with store.write(db):
+                if (row and row['state'] == 'answered' and (row['revision'], row['body']) == (revision, text)
+                        and codex.permission_lane(db, event) == lane and _onlookers(pane, watching) == [] and ready()):
+                    answer = _take(db, item, revision, codex=True)
+                if not answer:
+                    _handoff(db, item)
+            if answer and not store.unsure and time.monotonic() < end:
+                event['_claimed'] = item
+                return answer
+        except BaseException:
+            with store.write(db):
+                _handoff(db, item)
+            raise
+
+
+def _handoff(db, item):
+    db.execute("UPDATE items SET state = 'terminal', closed = ?, hook_pid = NULL WHERE id = ? AND hook_pid IS NOT NULL "
+               "AND NOT EXISTS (SELECT 1 FROM answers WHERE item = items.id AND used IS NOT NULL)",
+               (time.time(), item))
+
+
+def passed(item):
+    with store.notebook() as db, store.write(db):
+        db.execute("UPDATE items SET hook_pid = NULL WHERE id = ? AND state = 'answered' AND hook_pid = ?", (item, os.getpid()))
 
 
 def _beside(event, kind, card, helper=None):
@@ -336,13 +430,7 @@ def _beside(event, kind, card, helper=None):
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # Claude Code ends the hook when the terminal says No.
         over, settled = 'terminal', False
         try:
-            with store.write(db):
-                db.execute('INSERT INTO items (id, revision, kind, lane, session, body, state, hook_pid, hook_started, '
-                           "created) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
-                           (item, revision, kind, lane['lane'], lane['id'], text, os.getpid(), procs.born(os.getpid()),
-                            time.time()))
-                if not held:
-                    _asking(db, lane['id'], item, True)
+            _post(db, item, revision, kind, lane, text, not held)
             while is_open():
                 time.sleep(1 if held else 0.5)
                 if held and time.time() - told > AT_IT:
@@ -429,12 +517,15 @@ def on_question(event, provider):
 
 
 def on_permission(event, provider):
-    if event.get('tool_name') == 'AskUserQuestion':
-        return on_question(event, provider)
-    helper = _helper(event) if event.get('agent_id') else None
-    if event.get('agent_id') and helper is None:
-        return None
-    answer = _beside(event, 'permission', _permission_card(event), helper)
+    if provider == 'codex':
+        answer = _before(event, _permission_card(event))
+    else:
+        if event.get('tool_name') == 'AskUserQuestion':
+            return on_question(event, provider)
+        helper = _helper(event) if event.get('agent_id') else None
+        if event.get('agent_id') and helper is None:
+            return None
+        answer = _beside(event, 'permission', _permission_card(event), helper)
     if answer is None:
         return None
     if answer['choices'] == '["yes"]':
@@ -521,11 +612,15 @@ def answer(db, item, kind, revision, lane, session, actor, key, text):
             raise Refused('key_conflict', 'That key was used for another answer. Read it again, then answer.')
         store.force()  # The first try may have stopped at this.
         return {'result': 'queued', 'id': item}
+    local = db.execute("SELECT json_extract(body, '$.codex') FROM items WHERE id = ?", (item,)).fetchone()
+    codex = bool(local and local[0])
+    if codex and (kind != 'permission' or not caller.allowed()):
+        raise Refused('forbidden', 'Only the local window can answer Codex.')
     try:
-        running = lanes.live(db, lane)
-        if running is None:
+        running = None if codex else lanes.live(db, lane)
+        if running is None and not codex:
             raise Refused('lane_gone', 'That lane is not running. Start it again with: bld start')
-        if running['id'] != session:
+        if running and running['id'] != session:
             raise Refused('session_changed', 'Another session runs in that lane now. Read its chat first.')
     except Refused:
         with store.write(db):  # A helper's hook sees this and hands its request to the terminal.
@@ -533,7 +628,7 @@ def answer(db, item, kind, revision, lane, session, actor, key, text):
                        'AND hook_pid != (SELECT pid FROM sessions WHERE id = items.session)', (item,))
         raise
     with store.write(db):
-        if not answering(db):
+        if not answering(db, codex):
             raise Refused('switched_off', 'Answering from the phone is off. Run in a terminal: bld answers on')
         card = _open_item(db, item, kind, revision, lane, session)
         if kind == 'question':
@@ -552,6 +647,16 @@ ENDINGS = {'answered': 'read', 'terminal': 'answered_in_terminal', 'expired': 't
 
 def standing(db, row):
     """How an item stands, in the window's words. An item without a hook has its final state."""
+    if row['kind'] == 'permission' and json.loads(row['body']).get('codex'):
+        if row['hook_pid'] is None:
+            return 'passed' if row['state'] == 'answered' else 'handed_over'
+        if procs.alive(row['hook_pid'], row['hook_started']):
+            return 'open' if row['state'] == 'open' else 'queued'
+        with store.write(db):
+            if not db.execute('SELECT 1 FROM answers WHERE item = ? AND used IS NOT NULL', (row['id'],)).fetchone():
+                _handoff(db, row['id'])
+                return 'handed_over'
+        return 'unknown'
     if row['hook_pid'] is None:
         return ENDINGS[row['state']]
     alive, final = procs.alive(row['hook_pid'], row['hook_started']), None
@@ -595,24 +700,30 @@ def open_permissions(db):
     return [{'id': row['id']} for row in rows if standing(db, row) == 'open' and _drawn(row, json.loads(row['body']))]
 
 
-def cards(db, looks=False):
+def cards(db, looks=False, codex=False):
     """What waits in terminals and what is over, in the form the window reads. `looks`: for somebody who may read it all but not answer, so no helper waits for them."""
-    seen = caller.who() is not None
+    who = caller.who()
+    seen = who is not None
     if seen:
         with store.write(db):
             db.execute("UPDATE items SET body = '{}' WHERE kind != 'ask' AND hook_pid IS NULL AND closed < ?",
                        (time.time() - KEPT,))
         if answering(db):
+            if codex and who == 'window':
+                _listened(now=True, codex=True)
             _listened(now=True)  # Otherwise an answer would be refused, so no helper may wait for one.
     report = {'v': 1, 'prompts': [], 'in_terminal': [], 'permissions': [], 'ended': [], 'unreachable': []}
     host = lanes._host_now()  # As the lane list names this computer, or the window finds no lane for the card.
     for row in db.execute("SELECT * FROM items WHERE kind != 'ask' AND (state = 'open' OR closed > ?) ORDER BY created DESC LIMIT 100",
                           (time.time() - KEPT,)).fetchall():
+        if (looks or who == 'main') and json.loads(row['body']).get('codex'):
+            continue
         now = standing(db, row)
         if now != 'open':
             if row['kind'] == 'permission':
                 report['ended'].append({'id': row['id'], 'how': {
-                    'read': 'answered_here', 'answered_in_terminal': 'answered_in_terminal', 'timed_out': 'timed_out',
+                    'passed': 'passed', 'handed_over': 'handed_over', 'read': 'answered_here',
+                    'answered_in_terminal': 'answered_in_terminal', 'timed_out': 'timed_out',
                     'withdrawn': 'gone'}.get(now, 'unknown')})
             continue
         body = json.loads(row['body'])
@@ -627,6 +738,6 @@ def cards(db, looks=False):
             report['permissions'].append({**about, 'tool': card['tool']})
         elif _drawn(row, body):
             report['permissions'].append({
-                **about, **card, 'warning': None, 'warning_known': False, 'blocks_at': None,
+                **about, **card, **({'codex': True} if body.get('codex') else {}), 'warning': None, 'warning_known': False, 'blocks_at': None,
                 **({'helper': body['helper'], 'held': body['held'] and not card['terminal_only']} if body['helper'] else {})})
     return report

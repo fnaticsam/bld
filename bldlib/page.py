@@ -652,7 +652,7 @@ class PageWay:
         crew = self._not_in(answers) if address else []
         if address and (new or unfinished or goes_on or crew):
             device = next((one for one in new if one['system'] in ('iOS', 'android')), new[0] if new else None)
-            if device and self._phone(device, address) and ('claude' not in answers.get('agents', ['claude']) or self._allow()):
+            if device and self._phone(device, address) and (not {'claude', 'codex'}.intersection(answers.get('agents', ['claude'])) or self._allow()):
                 self._question(answers)
             if crew:
                 self._crew(answers, crew)
@@ -723,14 +723,14 @@ class PageWay:
 
     def _allow(self):
         self._show(screen='allow', error=None, terminal={'waits': 'answers', 'lines': []})
-        store.stopped = 'bld is set up, and your phone may open it. To let it answer Claude Code too, run: bld answers on'
+        store.stopped = 'bld is set up, and your phone may open it. To let it answer Claude Code and local Codex permissions, run: bld answers on'
         self._reply()
         try:
             allowed, error = questions.allow_answers(), None
         except store.Refused as refused:
             allowed, error = False, _error(refused)
         self._show(terminal=None, error=error)
-        store.stopped = 'bld is set up.' + ('' if allowed else ' To let your phone answer Claude Code, run: bld answers on')
+        store.stopped = 'bld is set up.' + ('' if allowed else ' To let your phone answer Claude Code and local Codex permissions, run: bld answers on')
         return allowed
 
     def _question(self, answers):

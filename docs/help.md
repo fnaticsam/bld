@@ -16,7 +16,7 @@ Run `bld check` first. It looks at every part, changes nothing, and puts the com
 | You lost the phone | Until you take it out, whoever can open it can use bld | First remove it in Tailscale, at <https://login.tailscale.com/admin/machines>. Then take it out of bld. **Computer with Linux:** run `bld setup` and take its tick away where you chose your phone; `bld phone remove` does not know it there. **Mac:** `bld phone list`, then `bld phone remove NAME` |
 | It asks for a code (Mac) | This phone is not paired | `bld phone add` in the Mac's terminal. The code works once, for five minutes |
 | It asks for a code again, after pairing in Safari (Mac) | The Home Screen app may keep its own sign-in | Pair again inside the Home Screen app |
-| You can read but cannot answer Claude Code or message Gemini | Answering is off, or its 30 days are over | `bld answers on`, typed by you in a terminal without an agent |
+| You can read but cannot answer Claude Code, answer Codex permissions or message Gemini | Answering is off, or its 30 days are over | `bld answers on`, typed by you in a terminal without an agent |
 | A question in Claude Code's terminal closes by itself, and the agent asks it again in other words | It had quotation marks, a line break or the same words twice, which a phone cannot show safely. While your phone may answer and the window is open to it, bld sends such a question back, at most twice in a row. Then it stays in the terminal | Nothing, or answer it there. After `bld answers off` such a question stays in the terminal |
 | No alerts on an iPhone | iPhones allow them only for an app on the Home Screen | Share, **Add to Home Screen**, open bld from the icon, then Settings, Notifications, **Notify this device** |
 
@@ -30,6 +30,7 @@ For programs: `bld phone list --json` gives each paired device that still gets i
 |---|---|---|
 | No **+** in the window | Phone starts are off or no agent can start here | In `bld setup` on the main computer, choose a project and Claude Code, Codex or Gemini. Allow phone starts and reload the window. |
 | A start is waiting | The agent may need a login or a decision about trust | Run `bld open NAME` on the main computer. Use the folder’s name. If the lane ended, check `bld lanes` before starting again. |
+| Codex only asks in the terminal | The hook needs trust, the switch predates this update or the terminal is active | Choose Codex in setup. In Codex, open `/hooks` and trust the bld permission hook. Run `bld answers on` again and detach from the lane. |
 | Codex will not start or shows no chat | The program changed, or bld cannot match a lock to one chat | After a Codex update, rerun `bld setup`, then use `bld close NAME` and `bld start NAME` for each running Codex lane. Open the lane with `bld open NAME` and write there |
 | A Claude Code lane is missing | It was started before setup, or its hooks are off | Close that agent and start it with `bld start NAME`. Look at the line `Claude Code` in check |
 | "bld knows its lanes by the program ..., and that is gone" | Claude Code was removed or installed another way | Install Claude Code, then `bld setup` |

@@ -26,7 +26,7 @@ HELP = '''bld, for you
   bld close NAME                  close a Codex or Gemini lane
   bld lanes                       what is running
   bld mcp allow NAME | list | remove NAME   manage agents that use bld mcp NAME
-  bld answers on | off            let your phone answer Claude Code and message Gemini
+  bld answers on | off            let your phone answer Claude Code and local Codex permissions, and message Gemini
   bld telemetry [on | off]        show counts from this computer in the window
   bld phone add | list | remove   let in a phone, with a code on a Mac
   bld computers [add | remove NAME]   lanes of other computers in this window
@@ -49,7 +49,7 @@ UNSURE = {  # When `store.unsure`.
     'phone remove': f'That device is out. {NOT_SURE}it could come in again. Look then with: bld phone list',
     'computers remove': f'That computer is out of this window. {NOT_SURE}it could be in it again. Look then with: bld computers',
     'telemetry': f'{NOT_SURE}Telemetry may be as it was before. Run: bld telemetry',
-    'answers off': f'Answers to Claude Code from the phone are off. {NOT_SURE}they could be on again. Run again: bld answers off',
+    'answers off': f'Phone answers are off. {NOT_SURE}they could be on again. Run again: bld answers off',
 }
 
 
