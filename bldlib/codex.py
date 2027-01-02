@@ -59,10 +59,10 @@ def exclude(db, parents=None, pid=None):
 
 def _files(pid):
     if procs.MAC:
-        result = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-p', str(pid), '-F0ftiln'], capture_output=True, timeout=1, check=True)
+        result = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-p', str(pid), '-F0ftin'], capture_output=True, timeout=1, check=True)
         for group in result.stdout.split(b'\0\n'):
             fields = {part[:1]: part[1:] for part in group.split(b'\0') if part}
-            if fields.get(b't') == b'REG' and fields.get(b'l', b' ').strip() and b'i' in fields:
+            if fields.get(b't') == b'REG' and b'i' in fields:
                 yield os.fsdecode(fields.get(b'n', b'')), int(fields[b'i'])
     else:
         for fd in os.listdir(f'/proc/{pid}/fd'):
