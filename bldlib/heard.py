@@ -146,8 +146,8 @@ CHAT = fields(state=one_of('read', 'empty'), identity=like(re.compile('[ -~]{1,2
 def lanes(here, said):
     found = {}
     for row in [*those(LANE, said.get('lanes'), 1000), *those(ULTIMATE, said.get('ultimates'), 100)]:
-        if row.get('agent') == 'codex':
-            continue
+        if row.get('agent') == 'codex' and (row['session_id'] != row['thread_id'] or row['state'] == 'offline'):
+            row.update(session_id=None, thread_id=None)
         found.setdefault(row['id'], {**row, 'id': f'{here}:{row["id"]}', 'host': here, 'project': f'computer/{here}'})
     return list(found.values())
 
@@ -156,7 +156,7 @@ def shortened(rows):
     """What is kept of a list. When it is too long, the lanes that wait for somebody stay in, and the sessions of the others are known."""
     if len(rows) > LANES:
         rows = sorted(rows, key=lambda row: row['state'] != 'waiting')
-    return {'lanes': rows[:LANES], 'more': len(rows[LANES:]), 'cut': [row['session_id'] for row in rows[LANES:] if row.get('session_id')]}
+    return {'lanes': rows[:LANES], 'more': len(rows[LANES:]), 'cut': [row['session_id'] for row in rows[LANES:] if row.get('session_id') and row.get('agent') != 'codex']}
 
 
 def cards(here, said):
@@ -232,12 +232,14 @@ def picture(said, wanted):
     return {'type': KIND_OF_PICTURE(said.get('type')), 'data': base64.b64encode(need(hashlib.sha256(data).hexdigest() == wanted, data)).decode()}
 
 
-def chat(said, session):
+def chat(said, session, codex=False):
     if said.get('state') in ('none', 'missing'):
         return {'state': said['state']}
     shown = CHAT(said)
     need(shown['identity'].split(':')[0] == session)
     need(shown['state'] == 'empty' or None not in shown.values())
+    if codex and said.get('busy') is None:
+        shown['busy'] = None
     return shown if shown['state'] == 'read' else {key: shown[key] for key in ('state', 'identity', 'busy')}
 
 
@@ -260,10 +262,12 @@ def add_lanes(own, here, kept, now):
     seen = {row.get('session_id') for row in own['lanes']} - {None}
     room, more = ROOM - size(own), kept.get('more', 0)
     for row in kept.get('lanes', []):
-        if row.get('agent') != 'codex' and row.get('session_id') not in seen:
+        if row.get('session_id') not in seen:
             room -= size(row)
             if room > 0:
                 own['lanes'].append(row)
+                if row.get('session_id'):
+                    seen.add(row['session_id'])
             else:
                 more += 1
     if more:

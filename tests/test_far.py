@@ -413,6 +413,40 @@ class Far(unittest.TestCase):
             with mock.patch.object(threading.Thread, 'start', side_effect=RuntimeError):
                 self.assertEqual((store.force(there), far.forget()), (False, True))
 
+    def test_codex_shows_only_the_chat_its_lane_holds(self):
+        from bldlib import codex
+        home = os.path.realpath(self.home)
+        os.mkdir(home + '/sessions')
+        lock, path = f'{home}/{ONE}.lock', f'{home}/sessions/rollout-time-{ONE}.jsonl'
+        open(lock, 'w').close()
+        def write(source, mode='w'):
+            with open(path, mode) as file:
+                file.write(store.as_json(dict(type='session_meta', payload=dict(id=ONE, source=source))) + '\n')
+        def ask(do, text):
+            return far._serve(seal.make(KEY, do, [], text, time.time()))
+        def page(**args):
+            return ask('chat', store.as_json({'codex': 'garden', 'thread': ONE, **args}))['state']
+        write('cli')
+        lanes._save_lane(self.db, 'garden', 'codex', 'garden', home, True)
+        self.db.execute("INSERT INTO starts VALUES ('garden', 42, '1')")
+        piece = chat._piece
+        with mock.patch.multiple(procs, born=lambda _: '1', program=lambda _: '/codex'), \
+                mock.patch.object(codex, '_files', return_value=[(lock, os.stat(lock).st_ino)]), \
+                mock.patch.multiple(lanes, _program=lambda _: None, _setup=lambda _: {'home': home}, _claude_sessions=lambda _: []):
+            far._save({key: value for key, value in far._load().items() if key != 'codex'})  # Let in before bld named Codex.
+            self.assertEqual((ask('list', 'codex')['lanes'], page()), ([], 'missing'))
+            far.permit(None, 'studio-mac')
+            self.assertEqual((ask('list', 'codex')['lanes'][0]['thread_id'], ask('list', '')['lanes'], page()), (ONE, [], 'read'))
+            with mock.patch.object(chat, '_piece', lambda *args: (piece(*args), write('cli', 'a'))[0]):
+                self.assertEqual(page(), 'read')
+            with mock.patch.object(chat, '_piece', lambda *args: (piece(*args), write({'subagent': 'review'}))[0]):
+                self.assertEqual(page(), 'missing')
+            write('cli')
+            for wrong in (dict(thread=ONE[:-1] + '2'), dict(codex='another'), dict(file=path)):
+                self.assertEqual(page(**wrong), 'missing')
+            self.db.execute('DELETE FROM starts')
+            self.assertEqual(page(), 'missing')
+
     def test_a_chat_outside_of_claudes_folder_is_not_read(self):
         self.db.execute("INSERT INTO lanes VALUES ('l', 'claude', 'h', 'shop', '/shop', 'shop', 1, NULL, 0, 0)")
         self.db.execute("INSERT INTO sessions (id, lane, pid, started, state, since, seen, transcript) VALUES (?, 'l', 1, '', 'idle', 0, 0, ?)", (ONE, os.path.join(self.home, ONE + '.jsonl')))

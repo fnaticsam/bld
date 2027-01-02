@@ -8,7 +8,7 @@ Use a Linux computer or Mac that stays on. Close your terminal and they keep wor
 
 - **Claude Code** works today.
 - **Pi Durable agents** come with bld. On the command line they are called `ultimate`.
-- **Codex** runs in a local lane. See its state in the window and write in Codex itself.
+- **Codex** shows its state and current chat in the window, including on joined computers. Write in Codex itself.
 
 **Early version.** Nobody outside the project has audited its security. Read what setup shows you before you say yes.
 
@@ -48,7 +48,7 @@ Read the [security limits](docs/limits.md), including what other programs on you
 
 ## Working with agents
 
-A **lane** is one agent session in a project. Run `bld lanes` to list sessions. One window can show Claude Code sessions on [several computers](docs/computers.md).
+A **lane** is one agent session in a project. Run `bld lanes` to list sessions. One window can show lanes on [several computers](docs/computers.md).
 
 Setup offers three optional skills and keeps yours if the names match.
 

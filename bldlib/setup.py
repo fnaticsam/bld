@@ -2069,12 +2069,13 @@ def _may_come_in(main, now, own, prepared, again, replaces):
         print(f'\n{_line(now["main"])} stays let in until you have answered the last question and bld says that {main} may come in. '
               f'If {_line(now["main"])} is lost or stolen, stop here and run first: bld leave. That shuts it out at once. Then paste this line again.')
     print(f'\nThe window on {main} will show the lanes of this computer: Pi Durable agents by name, project and state, and Claude Code lanes also with their chats, questions and permission requests. '
-          f'Each request comes with the whole command, also when {main} may not answer. Only one that is too long or hides something comes without. '
+          'It can also show Codex lanes and read their current chats while they run, even if you say no to answers. Write and answer in Codex itself. '
+          f'Each Claude Code permission request comes with the whole command, also when {main} may not answer. Only one that is too long or hides something comes without. '
           'bld keeps a copy of each file that it changes outside its own folder, and bld undo puts them back.\n')
     inside = [*prepared.inside, (_in_home('main.json'), f'that {main} is let in, with the secret that both share', '')]
     open_computer = _open_computer()
     if not _agreed(prepared, inside, f'\nEvery program that runs as you on {main}, agents included, can log in here. '
-                   'After this yes it can also answer your agents in your name, approvals included.\n' + (f'\n{open_computer} So your yes proves nothing here.\n' if open_computer else '')):
+                   'If you also allow answers it can answer Claude Code in your name, approvals included.\n' + (f'\n{open_computer} So your yes proves nothing here.\n' if open_computer else '')):
         return None
     if not open_computer:
         phone._prove_owner(f'{main} is let in', again)

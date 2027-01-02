@@ -101,7 +101,7 @@ bld start finance-app ~/projects/finance-app
 
 For a Pi Durable agent, add `--agent ultimate`.
 
-For Codex, choose it in setup and run `bld start garden --agent codex ~/projects/garden`. Use a name no other agent has. Open it with `bld open garden` and end its pane with `bld close garden`. After `bld close`, `bld start` opens a new chat, and `/resume` in Codex brings back the old one. Write in Codex itself. Check there for permission prompts because bld shows `working` and nothing appears in the Inbox. The lane stays on this computer.
+For Codex, choose it in setup and run `bld start garden --agent codex ~/projects/garden`. Use a name no other agent has. Open it with `bld open garden` and end its pane with `bld close garden`. After `bld close`, `bld start` opens a new chat, and `/resume` in Codex brings back the old one. Write in Codex itself. Check there for permission prompts because bld shows `working` and nothing appears in the Inbox. On a joined computer, the main window can show the lane and read its current chat while it runs.
 
 For Claude Code, tell the agent: "Ask me whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
 
@@ -128,7 +128,7 @@ Run `bld telemetry` to see when it last counted. Run `bld telemetry off` to stop
 
 ## More than one computer
 
-One window can also show the Claude Code lanes of your other computers, over the ssh you have: see [several computers](computers.md).
+One window can also show the lanes of your other computers, over the ssh you have: see [several computers](computers.md).
 
 ## Updating
 

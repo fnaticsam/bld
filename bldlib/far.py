@@ -164,6 +164,8 @@ def permit(until, main=None, code=None):
         if main is not None and (not found or found['main'] != main):
             raise out
         try:
+            if found and main is not None:
+                found['codex'] = True
             _save(found and {**found, 'until': until, **({'code': code, 'ends': time.time() + CODE_LIFE} if code else {})})
         except Refused:  # A `forget` needs no lock, and may have taken the half-written file away.
             if main is None or _load():
@@ -313,7 +315,7 @@ def _entry(work, args, text):
     return json.loads(said.getvalue())
 
 
-def _list():
+def _list(include_codex=False):
     """The lanes as the window reads them, and beside them the Ultimates: name and state only."""
     states, began = {}, time.monotonic()
     with store.notebook() as db:
@@ -322,9 +324,12 @@ def _list():
         asking = [threading.Thread(target=lambda row=row: states.update({row['id']: lanes._ultimate_state(row)}), daemon=True) for row in rows if row['id'] in live]
         for one in asking:
             one.start()
-        found = lanes.feed(db, 1, codex_lanes=False)
+        found = lanes.feed(db, 1, codex_lanes=include_codex)
         for lane in found['lanes']:
             lane.pop('repo', None)
+            if lane['agent'] == 'codex':
+                for key in ('pid', 'socket', 'session'):
+                    lane.pop(key, None)
     for one in asking:  # Main waits two seconds for all of this, and one that hangs must not hide the others.
         one.join(max(0, began + 1 - time.monotonic()))
     return {**found, 'ultimates': [{'id': row['id'], 'name': lanes.label(row), 'state': states.get(row['id'], 'unknown') if row['id'] in live else 'offline'}
@@ -350,10 +355,10 @@ def _work(asked):
     if do == 'hello':
         return {'v': 1, 'system': 'mac' if procs.MAC else 'linux', 'until': (state() or {}).get('until')}
     if do == 'list':
-        return _list()
+        return _list(asked['codex'] and text == 'codex')
     if do == 'chat':
         with store.notebook() as db:
-            return chat.read(db, text)
+            return chat.read(db, text, asked['codex'])
     if do == 'terminal' and not caller.for_main:
         with store.notebook() as db:
             return terminal.cards(db, looks=True)
@@ -398,6 +403,7 @@ def _serve(data):
 
     caller.for_main, store.before_commit = permitted, still if asked['do'] in ('send', 'answer') else None
     try:
+        asked['codex'] = main.get('codex') is True
         said = _never(asked, _work(asked))
     finally:
         caller.for_main, store.before_commit = False, None
