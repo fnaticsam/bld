@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ MINE, THEIRS = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-
 class Lanes(unittest.TestCase):
     def test_gemini_observes_only_a_matching_chat(self):
         from bldlib import gemini, setup
+        from bldlib import owner
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home, GEMINI_SESSION_ID=MINE), store.notebook() as db, \
                 mock.patch.multiple(lanes.procs, born=str, parent=lambda _: 42, program=lambda pid: '/gemini' if pid == 42 else '/sh'), \
                 mock.patch.multiple(lanes, _claude_sessions=lambda _: [], _setup=lambda _: dict(home=home, real='/gemini')):
@@ -27,13 +29,36 @@ class Lanes(unittest.TestCase):
                 fake['stdin'].buffer.read.return_value = store.as_json(dict(session_id=MINE, transcript_path=chat, hook_event_name='BeforeAgent', timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
                 gemini._hook()
             self.assertTrue(dict(agent='gemini', chat_file=chat, session_id=MINE, state='working').items() <= lanes.feed(db)['lanes'][0].items())
+            lanes._save_lane(db, 'shop', 'claude', 'shop', home, True)
+            first = messages.save(db, 'lane', 'hello', 'garden', from_lane='shop')
+            with mock.patch.multiple(sys, argv=['hook', home, '--messages'], stdin=fake['stdin']), \
+                    mock.patch('builtins.print') as output, mock.patch.object(lanes.procs, 'ancestors', return_value=[42]):
+                gemini._hook()
+                self.assertIn('another agent', json.loads(output.call_args.args[0])['hookSpecificOutput']['additionalContext'])
+                messages.command_send(['shop', 'on my way'])
+                messages.command_reply([first, 'hi'])
+                self.assertEqual([m['from']['lane'] for m in messages.rows(db)[:2]], ['garden', 'garden'])
+                with mock.patch.object(owner.caller, 'who', return_value='window'), mock.patch.object(owner.terminal, 'answering', return_value=True):
+                    owner.tell(db, MINE, 'look', 'ultimate:me', THEIRS, gemini_lane='garden')
+                fake['stdin'].buffer.read.return_value = fake['stdin'].buffer.read.return_value.replace('BeforeAgent', 'AfterAgent')
+                output.reset_mock()
+                for _ in range(2):
+                    gemini._hook()
+                output.assert_called_once()
+                self.assertRegex(output.call_args.args[0], '"decision": "deny".*no approval.*look')
+                self.assertEqual(messages.rows(db)[0]['state'], 'read')
             changes.write(chat, store.as_json(dict(sessionId=THEIRS)) + '\n')
             self.assertNotIn('session_id', lanes.feed(db)['lanes'][0])
             self.assertRaisesRegex(store.Refused, 'Gemini', messages.save, db, 'owner', 'hello', 'garden')
             old, log = '{ /* mine */ "theme" : "dark", "hooks": {"AfterAgent":[{"hooks":[]}]}}', changes.journal()
             changes.write(home + '/.gemini/settings.json', old)
             group, kind, path, value = setup._gemini_hooks(dict(home=home))
+            prior = json.loads(store.as_json(value).replace(' --messages 2>/dev/null', ' >/dev/null 2>&1'))
+            changes.make(changes.finish(dict(group=group, kind=kind, path=path, value=prior), log), log)
+            changes.write(path, changes._bytes(path).decode().replace('dark', 'light'))
+            group, kind, path, value = setup._gemini_hooks(dict(home=home))
             changes.make(changes.finish(dict(group=group, kind=kind, path=path, value=value), log), log)
+            self.assertEqual(changes.read_json(path)['hooks']['AfterAgent'], [{'hooks': []}, value[3][1]])
             changes.write(path, changes._bytes(path).decode().replace('dark', 'light'))
             changes.put_back(path, log)
             self.assertEqual(changes._bytes(path).decode(), old.replace('dark', 'light'))

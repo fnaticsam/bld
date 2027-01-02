@@ -177,10 +177,12 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
     return lane_id
 
 
-def current(db):
+def current(db, *, sending=False):
     """The live session the calling process belongs to. An agent's shell inside Ultimate is refused: only its tool may speak for that lane."""
     parents = procs.ancestors()
-    codex.exclude(db, parents)
+    sender = codex.exclude(db, parents, sending=sending)
+    if sender:
+        return sender
     for pid in parents:
         for row in db.execute("SELECT * FROM sessions WHERE pid = ? AND state != 'ended' ORDER BY since DESC", (pid,)).fetchall():
             if procs.alive(pid, row['started']):

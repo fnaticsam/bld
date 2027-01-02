@@ -25,7 +25,7 @@ from bldlib import changes, check, codex, lanes, messages, phone, procs, questio
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = 'b451cb0f819fceaa49e9d846f1e1375e7c876e77'
+WINDOW_COMMIT = '0cf84634a3fc246e3b3f12a6c6ea4ced1229d97f'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
 FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry', 'gemini'
@@ -1202,20 +1202,24 @@ def _gemini_hooks(saved):
         raise changes.unclear(path, 'Gemini settings must be a regular file, not a link.')
     hooks = changes.read_json(path).get('hooks', {})
     changes.need(path, isinstance(hooks, dict), 'hooks', 'an object')
-    command = shlex.join([sys.executable, '-IS', _in_home('program/bldlib/gemini.py'), _in_home()]) + ' >/dev/null 2>&1 || :'
+    recorded = changes.journal()['paths'].get(path, {}).get('value', [])
+    command = shlex.join([sys.executable, '-IS', _in_home('program/bldlib/gemini.py'), _in_home()])
     if '$' in command or not command.isprintable():
         raise changes.unclear(path, 'Choose paths for Python and bld without dollar signs or hidden characters. Gemini expands variables in hooks.')
     additions = []
     for event in STATES:
         name = 'bld-observe-' + event
-        group = {'hooks': [dict(type='command', name=name, command=command, timeout=1500)]}
+        run = command + (' --messages 2>/dev/null || :' if event in ('BeforeAgent', 'AfterAgent') else ' >/dev/null 2>&1 || :')
+        group = {'hooks': [dict(type='command', name=name, command=run, timeout=1500)]}
         groups = hooks.get(event, [])
         changes.need(path, isinstance(groups, list), event, 'a list')
         for other in groups:
             changes.need(path, isinstance(other, dict) and isinstance(other.get('hooks'), list), event, 'a list of hook groups')
         for key, entries in hooks.items():
             for other in entries if isinstance(entries, list) else ():
-                if not isinstance(other, dict) or not isinstance(other.get('hooks'), list) or key == event and other == group:
+                if not isinstance(other, dict) or not isinstance(other.get('hooks'), list):
+                    continue
+                if key == event and (other == group or [['hooks', event + '[]'], other] in recorded):
                     continue
                 if any(isinstance(one, dict) and one.get('name') == name for one in other['hooks']):
                     raise changes.unclear(path, f'Another hook already uses {name}. Rename it or leave Gemini out of setup.')
@@ -1463,7 +1467,10 @@ def _agreed(prepared, inside, last=''):
 def _what(change):
     """(what a change is, its whole text when there is more to see)"""
     if change['kind'] == 'json':
-        note = 'These hooks only report the active chat and lane state. ' if change.get('group') == 'Gemini' else ''
+        note = ('Gemini hooks report the chat and lane state. These replace any earlier bld hooks. BeforeAgent adds messages to the next prompt. '
+                'AfterAgent starts another turn for waiting messages. bld cannot wake idle Gemini. '
+                'With bld answers on, the window can send Gemini notes, never approvals. '
+                if change.get('group') == 'Gemini' else '')
         return note + changes.difference(change['path'], change['value']), ''
     if change['kind'] == 'file':
         if services.telemetry_job(change['path']):

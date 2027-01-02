@@ -22,11 +22,11 @@ HELP = '''bld, for you
   bld setup | check | undo        install, test and remove it
   bld setup --terminal            the same setup, with its questions in the terminal
   bld start NAME | open NAME      start a lane, or look at it
-  bld start NAME --agent gemini FOLDER   start Gemini here. Write and answer in its terminal.
+  bld start NAME --agent gemini FOLDER   start Gemini here. Give permission in its terminal.
   bld close NAME                  close a Codex or Gemini lane
   bld lanes                       what is running
   bld mcp allow NAME | list | remove NAME   manage agents that use bld mcp NAME
-  bld answers on | off            let your phone answer Claude Code
+  bld answers on | off            let your phone answer Claude Code and message Gemini
   bld telemetry [on | off]        show counts from this computer in the window
   bld phone add | list | remove   let in a phone, with a code on a Mac
   bld computers [add | remove NAME]   lanes of other computers in this window

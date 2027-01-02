@@ -33,16 +33,16 @@ def _lane(db, name):
     return row and row['id']
 
 
-def _messages_allowed(db, lane):
+def _gemini(db, lane):
     row = db.execute('SELECT provider, port FROM lanes WHERE id = ?', (lane,)).fetchone()
-    if row and lanes.agent_of(row) == 'gemini':
-        raise Refused('gemini', 'Write and answer permissions in Gemini itself. This lane cannot send or receive messages or questions.')
+    return row and lanes.agent_of(row) == 'gemini'
 
 
-def tell(db, session, text, actor, key, source=None, note=None):
+def tell(db, session, text, actor, key, source=None, note=None, *, gemini_lane=None):
     """Save the owner's own message for one session, or a forward: `text` are then the quoted words, `source` says
     where they stood ({'lane', 'session', 'writer'}) and `note` is what the owner adds."""
-    if caller.who() is None:
+    who = caller.who()
+    if who is None or gemini_lane and who != 'window':
         raise FORBIDDEN
     if not (all(isinstance(one, str) for one in (session, actor, key)) and KEY.fullmatch(key)
             and (SESSION if source is None else NAME).fullmatch(session) and ACTOR.fullmatch(actor)) or note is not None and source is None:
@@ -55,7 +55,8 @@ def tell(db, session, text, actor, key, source=None, note=None):
             raise INVALID
         known = db.execute('SELECT lane FROM sessions WHERE id = ?', (source['session'],)).fetchone()
         lane = known['lane'] if known else _lane(db, source['lane'])
-        _messages_allowed(db, lane)
+        if _gemini(db, lane):
+            raise Refused('gemini', 'Copy the words from Gemini yourself.')
         stranger = lane is None  # An Ultimate that bld does not know. Nothing the window says about it can be proved.
         if stranger:
             lane = store.shown(source['lane'])[:1024]
@@ -71,23 +72,30 @@ def tell(db, session, text, actor, key, source=None, note=None):
         source = {'lane': lane, 'session': source['session'],
                   'writer': writer if writer in ('owner', 'another agent') else 'unknown'}
     sender, repeat = 'forwarded' if source else 'owner', 'owner:' + key
-    row = db.execute('SELECT lane FROM sessions WHERE id = ?', (session,)).fetchone()
-    running = row and lanes.live(db, row['lane'])
+    if gemini_lane:
+        session = 'gemini:' + session
     first = db.execute('SELECT * FROM messages WHERE repeat_key = ?', (repeat,)).fetchone()
     if first is not None:
+        if gemini_lane and first['to_lane'] != gemini_lane:
+            raise Refused('key_conflict', 'That key was used in another lane. Send this one again.')
         if (first['sender'], first['to_session'], first['text'], first['note'], first['source_session']) != (
                 sender, session, text, note, source and source['session']):
             raise Refused('key_conflict', 'That key was used for another message. Send this one again.')
         store.force()  # The first try may have stopped at this.
         return {'id': first['id'], 'state': first['state'], 'reason': first['reason']}
-    if not running:
-        raise Refused('lane_gone', 'That session has ended. Write to the lane as it is now.')
-    if running['id'] != session:
-        raise Refused('session_changed', 'Another session runs in that lane now. Read its chat first.')
+    target = gemini_lane
+    if not target:
+        row = db.execute('SELECT lane FROM sessions WHERE id = ?', (session,)).fetchone()
+        running = row and lanes.live(db, row['lane'])
+        if not running:
+            raise Refused('lane_gone', 'That session has ended. Write to the lane as it is now.')
+        if running['id'] != session:
+            raise Refused('session_changed', 'Another session runs in that lane now. Read its chat first.')
+        target = row['lane']
     with store.write(db):
         if not terminal.answering(db):
             raise Refused('switched_off', 'Answering from the phone is off. Run in a terminal: bld answers on')
-        message = messages.save(db, sender, text, row['lane'], to_session=session, source=source, note=note, repeat_key=repeat)
+        message = messages.save(db, sender, text, target, to_session=session, source=source, note=note, repeat_key=repeat)
     return {'id': message, **messages.wake(db, message)}
 
 
@@ -177,7 +185,6 @@ def _forward(db, asked):
 def _send(db, asked):
     if caller.who() is None:
         raise FORBIDDEN
-    _messages_allowed(db, asked.lane)
     about = asked.prompt or asked.permission
     if (not all((asked.actor, asked.lane, asked.session, asked.key)) or not KEY.fullmatch(asked.key)
             or not ACTOR.fullmatch(asked.actor)
@@ -186,6 +193,9 @@ def _send(db, asked):
         raise INVALID
     if asked.approves or asked.confirmed or asked.verb == 'confirm':  # bld has no scan, so nothing counts as scanned.
         raise Refused('confirm_off', 'Approving by a scan of your face or finger is not part of bld. Nothing was sent.')
+    gemini = _gemini(db, asked.lane)
+    if gemini and (about or asked.forwarded):
+        raise Refused('gemini', 'Send a note only. Answer questions and permissions in Gemini itself.')
     if asked.forwarded:
         return _forward(db, asked)
     if not SESSION.fullmatch(asked.session) or not NAME.fullmatch(asked.lane):  # To Ultimate only a forward goes this way.
@@ -194,6 +204,8 @@ def _send(db, asked):
     if len(given) > 64 * 1024:
         raise Refused('too_long', 'That text is too long. Shorten it.')
     text = given.decode('utf-8')
+    if gemini:
+        return _sent(tell(db, asked.session, text.rstrip('\n'), asked.actor, asked.key, gemini_lane=asked.lane))
     if about:
         return {'v': 1, **terminal.answer(db, about, 'question' if asked.prompt else 'permission', asked.revision, asked.lane,
                                           asked.session, asked.actor, asked.key, text)}

@@ -316,7 +316,7 @@ const SCREENS = {
     const missing = S.s.agents?.filter((a) => !a.there) ?? [], none = missing.length > 1
     return { step: 3, c: 'pink', t: 'Agents', h: 'Which agents?', p: 'Pi Durable agents come with bld. Your agents’ logins and chats stay as they are.',
       art: html`${has('claude') ? face(S.saw === 'claude' ? 'pop' : '') : DASH}${has('ultimate') ? face(`pale ${S.saw === 'ultimate' ? 'pop' : ''}`, '#7341ce') : DASH}`,
-      work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id], a.id === 'gemini' ? small('Local lanes only. Hooks observe state and chat identity. Write and answer in Gemini.') : '') : tick('agents', a.id, AGENTS[a.id], small(a.id === 'codex' ? noCodex : none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
+      work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id], a.id === 'gemini' ? small('Local lanes only. Hooks show the chat and state and pass on messages. Give permission in Gemini.') : '') : tick('agents', a.id, AGENTS[a.id], small(a.id === 'codex' ? noCodex : none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
         ${missing.some((a) => a.command) && html`<p class="text">To get ${missing.length > 1 ? 'one' : 'it'}, run this in a second terminal:</p>${missing.map((a) => cmd(a.command))}`}${missing.length > 0 && again}`,
       main: { ...next('fleet'), off: !S.a.agents.some(there) }, note: S.a.agents.some(there) ? '' : 'Choose at least one', back: back('projects') }
   },

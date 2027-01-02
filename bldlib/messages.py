@@ -113,7 +113,10 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
         lane = _lane(db, lane_id)
         if lane and lane['provider'] == 'codex':
             agent = lanes.agent_of(lane)
-            raise Refused(agent, f'Write in {agent.title()} itself. This lane cannot receive messages through bld.')
+            if agent == 'codex':
+                raise Refused(agent, 'Write in Codex itself. This lane cannot receive messages through bld.')
+            if type == 'question' or needs_reply or sender not in ('lane', 'owner'):
+                raise Refused(agent, 'Gemini takes messages only. Ask questions and give permission in Gemini itself.')
         return lane
 
     lane = destination(to_lane)
@@ -149,6 +152,11 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
                                        f'Try again in {int((full[1] - now) // 60) + 1} minutes, with everything in one message.')
         if not lane['lasting'] and lanes.live(db, to_lane) is None:
             raise Refused('lane_closed', f'{name} is closed and has no lasting name, so a message cannot wait for it. Start one with: bld start NAME')
+    elif lanes.agent_of(lane) == 'gemini':
+        from bldlib import gemini
+        chat = gemini.view(db, to_lane)[1].get('session_id')
+        if not chat or to_session != 'gemini:' + chat:
+            raise Refused('session_changed', 'Open the current Gemini chat and write there.')
     else:
         there = db.execute('SELECT * FROM sessions WHERE id = ? AND lane = ?', (to_session, to_lane)).fetchone()
         if there is None or there['state'] == 'ended' or not procs.alive(there['pid'], there['started']):
@@ -184,6 +192,8 @@ def wake(db, message_id):
         with store.write(db):
             db.execute("UPDATE messages SET reason = ? WHERE id = ? AND state IN ('waiting', 'woken')", (result['reason'], message_id))
         return result
+    if lanes.agent_of(lane) == 'gemini':
+        return {'state': row['state'], 'reason': 'gemini'}
     found = stuck(db, lane)
     return {'state': row['state'], 'reason': found and found['reason']}
 
@@ -195,18 +205,24 @@ def _unread(db, lane, session, states="'waiting', 'woken'"):
                       'ORDER BY created, rowid', (lane, session)).fetchall()
 
 
-def take(db, session, route):
+def take(db, session, route, *, gemini=False):
     """Claim what waits for this session and fits together, oldest first. The finished text, or None.
 
     A claimed message is `unknown` until `arrived` runs: a crash in between leaves nobody able to say, and it is never
     sent again.
     """
     with store.write(db):
-        if not db.execute("SELECT 1 FROM sessions WHERE id = ? AND lane = ? AND pid = ? AND started = ? AND state != 'ended'",
-                          (session['id'], session['lane'], session['pid'], session['started'])).fetchone():
+        if gemini:
+            if not db.execute("""SELECT 1 FROM starts JOIN lanes ON lane = lanes.id
+                                 WHERE lane = :lane AND pid = :pid AND started = :started AND provider = 'codex' AND port = -1""", session).fetchone():
+                return None
+        elif not db.execute("SELECT 1 FROM sessions WHERE id = ? AND lane = ? AND pid = ? AND started = ? AND state != 'ended'",
+                            (session['id'], session['lane'], session['pid'], session['started'])).fetchone():
             return None
         text, notice = '', ''
         for row in _unread(db, session['lane'], session['id']):
+            if gemini and (row['sender'] not in ('owner', 'lane') or row['type'] == 'question'):
+                continue
             message = finished(db, row)
             answer = row['sender'] == 'owner_answer'
             units = labels.size(message)
@@ -223,7 +239,7 @@ def take(db, session, route):
                     break
                 # The date and age can add up to 100 units to an old ordinary message.
                 if route == 'hook' and units > labels.LIMIT + 100:
-                    return notice or NOTICE
+                    return None if gemini else notice or NOTICE
                 notice = ''
             text = longer
             db.execute("UPDATE messages SET state = 'unknown', route = ?, reason = 'cut_off', woken = ? WHERE id = ?", (route, time.time(), row['id']))
@@ -367,8 +383,8 @@ def rows(db, before=None, limit=200):
 
     def side(lane, session):
         found = lane and _lane(db, lane)
-        return {'lane': lane, 'name': labels.visible(_label(db, lane)), 'provider': found['provider'] if found else None,
-                'folder': found['folder'] if found else None, 'session': session} if lane else None
+        return {'lane': lane, 'name': labels.visible(_label(db, lane)), 'provider': lanes.agent_of(found) if found else None,
+                'folder': found['folder'] if found else None, 'session': session.removeprefix('gemini:') if session else None} if lane else None
 
     return [{'id': row['id'], 'thread': row['thread'], 'reply_to': row['reply_to'], 'sender': row['sender'],
              'from': side(row['from_lane'], row['from_session']), 'to': side(row['to_lane'], row['to_session']), 'item': row['item'],
@@ -391,7 +407,10 @@ def health(db):
     for lane in db.execute('SELECT * FROM lanes ORDER BY name').fetchall():
         if lane['provider'] == 'codex':
             if codex.running(db, lane['id']):
-                read_only.add(lanes.agent_of(lane).title())
+                if lanes.agent_of(lane) == 'gemini':
+                    running += 1
+                else:
+                    read_only.add('Codex')
             continue
         why, open_now = stuck(db, lane), lanes.live(db, lane['id']) is not None
         running += open_now
@@ -411,8 +430,8 @@ def health(db):
 
 # Commands
 
-def _caller(db):
-    session = lanes.current(db)
+def _caller(db, sending=False):
+    session = lanes.current(db, sending=sending)
     if session is None:
         raise Refused('not_a_lane', 'bld does not know this shell as part of a running lane. Run it from an agent that was started with: bld start NAME')
     if _lane(db, session['lane'])['provider'] == 'ultimate':
@@ -433,6 +452,10 @@ def _say_saved(db, message_id):
     target = db.execute('SELECT to_lane FROM messages WHERE id = ?', (message_id,)).fetchone()['to_lane']
     if result['reason'] == 'mcp':
         print(f'Saved for {_title(db, target)}: message {message_id}. bld cannot wake this agent. It must call read_messages.')
+        return
+    if result['reason'] == 'gemini':
+        print(f'Saved for {_title(db, target)}: message {message_id}. It arrives when the turn ends or at the next prompt. '
+              'bld cannot wake idle Gemini or type into its terminal.')
         return
     lane = _lane(db, target)
     name, why = _title(db, lane['id']), stuck(db, lane)
@@ -464,7 +487,9 @@ def command_send(arguments):
     name, *words = arguments[asks:]
     text = _text(words, 'bld send ' + '--question ' * asks + 'LANE')
     with store.notebook() as db:
-        session = _caller(db)
+        session = _caller(db, sending=True)
+        if asks and lanes.agent_of(_lane(db, session['lane'])) == 'gemini':
+            raise Refused('gemini', 'Gemini can send a note. Leave out --question.')
         with store.write(db):
             lane = lanes.find(db, name, message=True)
             saved = save(db, 'lane', text, lane['id'], type='question' if asks else 'note', needs_reply=asks,
@@ -477,7 +502,7 @@ def command_reply(arguments):
         raise Refused('usage', "Write: bld reply ID < FILE, or bld reply ID 'ONE PLAIN LINE', with the id from the message")
     text = _text(arguments[1:], 'bld reply ID')
     with store.notebook() as db:
-        session = _caller(db)
+        session = _caller(db, sending=True)
         with store.write(db):
             first = db.execute("SELECT * FROM messages WHERE id = ? AND to_lane = ? AND state IN ('read', 'answered', 'unknown')",
                                (arguments[0], session['lane'])).fetchone()

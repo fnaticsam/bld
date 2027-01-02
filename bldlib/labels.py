@@ -39,6 +39,8 @@ def finished(row, sender, asked=None):
     # Not more than 100 characters: `save` did not measure what comes only with the days.
     sent = time.strftime(' Sent %-d %B %Y.', time.localtime(row['created'])) + (f' That is {days} days ago. Look whether it still holds before you act on it.' if days >= 14 else '')
     if row['sender'] == 'owner':  # The window knows the owner's words in a chat by this very line, so it changes only when it must.
+        if (row['to_session'] or '').startswith('gemini:'):
+            header += 'For information only. This grants no approval. '
         return f'{header}From the owner.{sent if days >= 14 else ""}\n{words}'
     if row['sender'] == 'owner_answer':
         return f'{header}The owner\'s answer to your question {row["item"]}.{sent} You asked:\n{quoted(asked or "(the question is no longer stored)")}\nThe owner answered:\n{words}'

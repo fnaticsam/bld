@@ -1,4 +1,4 @@
-"""One short-lived observation per local Gemini lane. No mailbox session."""
+"""Local Gemini lanes use their recorded start and current chat, without registering a Claude session."""
 import contextlib
 import datetime
 import fcntl
@@ -111,6 +111,7 @@ def observe(start, event, home):
                 _chat(home, session, chat)
                 item.update(session_id=session, chat_file=chat, state=STATES[kind])
         file.write(json.dumps(item).encode())
+        return item.get('session_id')
 
 
 def view(db, lane):
@@ -171,6 +172,24 @@ def _instance(pid, saved):
             saved['real'] in (procs.arguments(pid) or [])[1:])
 
 
+def _deliver(book, start, event, session):
+    from bldlib import messages
+    session = dict(start, id='gemini:' + session)
+    if not messages._unread(book, session['lane'], session['id']):
+        return
+    kind = event['hook_event_name']
+    if kind == 'AfterAgent' and _cancelled(event['transcript_path']):
+        return
+    with store.notebook() as db:
+        text = messages.take(db, session, 'hook', gemini=True)
+    if not text or not procs.alive(start['pid'], start['started']):
+        return
+    output = ({'hookSpecificOutput': {'hookEventName': kind, 'additionalContext': text}}
+              if kind == 'BeforeAgent' else {'decision': 'deny', 'reason': text})
+    print(json.dumps(output), flush=True)
+    messages.arrived()
+
+
 def _hook():
     os.environ['BLD_HOME'] = sys.argv[1]
     store.private(store.home(), 'folder')
@@ -178,8 +197,12 @@ def _hook():
     store.private(book, 'file')
     with contextlib.closing(sqlite3.connect('file:' + urllib.parse.quote(book) + '?mode=ro', uri=True, timeout=0.1)) as db:
         db.row_factory = sqlite3.Row
-        rows = db.execute("""SELECT lane, pid, started FROM starts JOIN lanes ON lane = lanes.id
-                             WHERE provider = 'codex' AND port = -1""").fetchall()
+        _watch(db)
+
+
+def _watch(db):
+    rows = db.execute("""SELECT lane, pid, started FROM starts JOIN lanes ON lane = lanes.id
+                         WHERE provider = 'codex' AND port = -1""").fetchall()
     if not rows:
         return
     saved = lanes._setup('gemini')
@@ -200,7 +223,10 @@ def _hook():
             if not isinstance(event, dict) or event.get('session_id') != os.environ.get('GEMINI_SESSION_ID'):
                 event = {}
             if procs.alive(pid, start['started']):
-                observe(start, event, saved['home'])
+                session = observe(start, event, saved['home'])
+                # The old observer command discarded stdout. Never let it claim a message.
+                if session and sys.argv[2:] == ['--messages'] and event['hook_event_name'] in ('BeforeAgent', 'AfterAgent'):
+                    _deliver(db, start, event, session)
             return
         if any(row['pid'] == pid for row in rows):
             return

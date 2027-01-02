@@ -515,6 +515,10 @@ def finish(change, log):
             gemini = change.get('group') == 'Gemini'
             settings = read_json(base, exact=True, comments=gemini) if base else {}
             old = _bytes(base).decode() if base and os.path.exists(base) else ''
+            if gemini and entry and base == path:
+                for one in entry['value']:
+                    if one not in value and _holds(settings, *one):
+                        _take(settings, {}, *one)
             missing = [one for one in value if not _holds(settings, *one)]
             for keys, item in missing:
                 _add(settings, keys, item)

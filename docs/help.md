@@ -16,7 +16,7 @@ Run `bld check` first. It looks at every part, changes nothing, and puts the com
 | You lost the phone | Until you take it out, whoever can open it can use bld | First remove it in Tailscale, at <https://login.tailscale.com/admin/machines>. Then take it out of bld. **Computer with Linux:** run `bld setup` and take its tick away where you chose your phone; `bld phone remove` does not know it there. **Mac:** `bld phone list`, then `bld phone remove NAME` |
 | It asks for a code (Mac) | This phone is not paired | `bld phone add` in the Mac's terminal. The code works once, for five minutes |
 | It asks for a code again, after pairing in Safari (Mac) | The Home Screen app may keep its own sign-in | Pair again inside the Home Screen app |
-| You can read but not answer Claude Code | Answering is off, or its 30 days are over | `bld answers on`, typed by you in a terminal without an agent |
+| You can read but cannot answer Claude Code or message Gemini | Answering is off, or its 30 days are over | `bld answers on`, typed by you in a terminal without an agent |
 | A question in Claude Code's terminal closes by itself, and the agent asks it again in other words | It had quotation marks, a line break or the same words twice, which a phone cannot show safely. While your phone may answer and the window is open to it, bld sends such a question back, at most twice in a row. Then it stays in the terminal | Nothing, or answer it there. After `bld answers off` such a question stays in the terminal |
 | No alerts on an iPhone | iPhones allow them only for an app on the Home Screen | Share, **Add to Home Screen**, open bld from the icon, then Settings, Notifications, **Notify this device** |
 

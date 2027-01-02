@@ -85,7 +85,7 @@ Setup ends with a list, "Left for you". `bld check` shows it again.
 
 ## 5. Your first question
 
-**Claude Code only:** did you say yes in setup when it asked whether your phone may answer Claude Code? Then go on with the lane. If not, type this yourself, in a terminal without an agent:
+To answer Claude Code or send Gemini a message from the window, turn on phone answers. If you did not do that in setup, type this yourself in a terminal without an agent.
 
 ```sh
 bld answers on
@@ -103,9 +103,11 @@ For a Pi Durable agent, add `--agent ultimate`.
 
 For Codex, choose it in setup and run `bld start garden --agent codex ~/projects/garden`. Use a name no other agent has. Open it with `bld open garden` and end its pane with `bld close garden`. After `bld close`, `bld start` opens a new chat, and `/resume` in Codex brings back the old one. Write in Codex itself. Check there for permission prompts because bld shows `working` and nothing appears in the Inbox. On a joined computer, the main window can show the lane and read its current chat while it runs.
 
-For Gemini CLI, choose Gemini in setup. It shows the hooks it will add to `~/.gemini/settings.json` and backs up the file first. If you use `GEMINI_CLI_HOME`, set it before setup. It names the folder containing `.gemini`.
+For Gemini CLI, choose Gemini in setup. Run setup again if you used 0.3.10, then restart Gemini. It shows the hooks it will add to `~/.gemini/settings.json` and backs up the file first. If you use `GEMINI_CLI_HOME`, set it before setup. It names the folder containing `.gemini`.
 
 Run `bld start garden --agent gemini ~/projects/garden`. Use `bld lanes` to see its state, `bld open garden` to type or give permission and `bld close garden` to end the pane. A new start opens a new chat. Use `/resume` in Gemini to pick an earlier one.
+
+Gemini can use `bld send` and `bld reply`. New messages reach it when its turn ends or at the next prompt. bld cannot wake idle Gemini. A message from the window waits for that chat. A message from another lane waits for the lane.
 
 For Claude Code, tell the agent: "Ask me whether to plant tomatoes or beans." The question appears in the Inbox on your phone. Tap an answer, and the agent goes on with it.
 

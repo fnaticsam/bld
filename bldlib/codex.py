@@ -52,14 +52,22 @@ def launched(pid):
     return file and file not in (os.path.realpath('/bin/sh'), os.path.realpath(sys.executable))
 
 
-def exclude(db, parents=None, pid=None):
-    for row in db.execute("""SELECT pid, started, port FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex'
-                            UNION SELECT pid, started, port FROM sessions JOIN lanes ON lane = lanes.id WHERE provider = 'codex' AND state != 'ended'"""):
+def exclude(db, parents=None, pid=None, sending=False):
+    sender = None
+    for row in db.execute("""SELECT lane, pid, started, port, 1 AS launched FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex'
+                            UNION SELECT lane, pid, started, port, 0 FROM sessions JOIN lanes ON lane = lanes.id WHERE provider = 'codex' AND state != 'ended'"""):
         if parents is None:
             parents = [pid, *procs.ancestors(pid)]
         if row['pid'] in parents and procs.alive(row['pid'], row['started']):
             agent = 'gemini' if row['port'] == -1 else 'codex'
-            raise store.Refused(agent, f'{agent.title()} and the programs it starts cannot use lane messages or questions.')
+            if agent == 'gemini':
+                from bldlib import gemini, lanes
+                if sending and row['launched'] and sender is None and (saved := lanes._setup(agent)) and gemini._instance(row['pid'], saved):
+                    sender = dict(row, id=None)
+                    continue
+                raise store.Refused(agent, 'Gemini can only send and reply. Answer questions and permissions in Gemini itself.')
+            raise store.Refused(agent, 'Codex and the programs it starts cannot use lane messages or questions.')
+    return sender
 
 
 def _files(pid):
