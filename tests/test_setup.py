@@ -213,10 +213,17 @@ class Guards(unittest.TestCase):
             self.assertTrue(os.path.isfile(kept + '/pnpm'))
 
     def test_undo_deletes_only_what_the_journal_says_bld_made(self):
+        from bldlib import mcp
         home = os.environ['BLD_HOME']
         os.mkdir(home + '/pictures')
         with self.assertRaises(store.Refused):  # Setup, in a folder that is used for something else.
             setup._own_names(changes.journal())
+        with unittest.mock.patch.object(phone, '_typed_by_a_person', return_value=True), unittest.mock.patch('builtins.input', return_value='y'):
+            mcp.command_mcp(['allow', 'Finch'])
+        with self.subTest('before setup'):
+            self.assertIn('mcp.json', setup._own_names(changes.journal()))
+        with mcp._lock('finch'):
+            changes.write(home + '/mcp-finch.lock.old', 'mine')
         os.mkdir(home + '/project')
         changes.write(home + '/project/notes', 'keep these')
         os.mkdir(self.folder.name + '/photos')
@@ -225,15 +232,16 @@ class Guards(unittest.TestCase):
         os.symlink(self.folder.name + '/photos', data)
         changes.write(elsewhere, 'mine')
         os.symlink(elsewhere, home + '/lanes')
-        changes.remember({**changes.journal(), 'made': ['project', 'lanes', 'setup.json'], 'data': data})
+        changes.remember({**changes.journal(), 'made': ['project', 'lanes', 'setup.json', 'notebook.sqlite3', 'notebook.sqlite3-wal', 'notebook.sqlite3-shm'], 'data': data})
         with unittest.mock.patch.object(setup, '_only_owner'), unittest.mock.patch.object(setup, '_yes', return_value=True), \
                 unittest.mock.patch.object(services, 'run', return_value=services.run('true')), unittest.mock.patch.dict(os.environ, {'TMUX': ''}), \
-                unittest.mock.patch.object(lanes, '_lasting', return_value={}), unittest.mock.patch.object(services, 'main_process', return_value=0):
+                unittest.mock.patch.multiple(lanes, _lasting=lambda *args: {}, _ask_claude=lambda: []), unittest.mock.patch.object(services, 'main_process', return_value=0):
             with unittest.mock.patch.object(setup, '_yes', side_effect=KeyboardInterrupt), contextlib.redirect_stderr(io.StringIO()) as said:
                 self.assertEqual(runpy.run_path(lanes.THIS)['main'](['undo']), 130)
             self.assertEqual(said.getvalue(), '\nStopped. Nothing was changed.\n')
             self.assertEqual(setup.command_undo([]), 0)
-        self.assertEqual(sorted(os.listdir(home)), ['lanes', 'pictures', 'project'])
+        self.assertFalse(mcp.agents())
+        self.assertEqual(sorted(os.listdir(home)), ['lanes', 'mcp-finch.lock.old', 'pictures', 'project'])
         with open(home + '/project/notes') as file:
             self.assertEqual(file.read(), 'keep these')
         self.assertTrue(os.path.exists(elsewhere) and os.path.exists(self.folder.name + '/photos/project.json'))

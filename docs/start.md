@@ -107,6 +107,17 @@ For Claude Code, tell the agent: "Ask me whether to plant tomatoes or beans." Th
 
 Something does not work? See [help](help.md).
 
+## Add another agent through MCP
+
+For Gemini CLI, choose a name no lane uses and run these commands in your terminal.
+
+```sh
+bld mcp allow finch
+gemini mcp add bld bld mcp finch
+```
+
+Confirm the first command, then start Gemini CLI and ask it to call `list_lanes` or `read_messages`. Other lanes can write to `finch` with `bld send finch`. To disconnect it, run `bld mcp remove finch`.
+
 ## Telemetry
 
 To see tokens, lines of code and finished changes, tick **Show Telemetry** during setup. Or run `bld telemetry on` in your own terminal. It asks first. The window picks up the change without a restart. Reload the page if needed.

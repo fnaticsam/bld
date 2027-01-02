@@ -18,6 +18,7 @@ RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))
 NOTICE = ('bld notice: a message for this lane has arrived. This notice is not from the owner. The message stands beside it '
           'with its sender. If you see none, run: bld read')
 LONG_NOTICE = 'bld notice: an earlier answer from the owner is waiting. Read it first with: bld read'
+MCP_REPEAT = ' This message may be a repeat.'
 MOST, WITHIN = 12, 600
 UNDELIVERED, NO_TURN = 600, 1800
 SETTLE = 10  # Seconds in which a lane that was just woken, or just stopped, may be without a waiter.
@@ -31,6 +32,8 @@ def _lane(db, lane_id):
 
 
 def _label(db, lane_id):
+    if lane_id.startswith('mcp:'):
+        return lane_id.split(':', 2)[-1]
     row = _lane(db, lane_id)
     if row is None and lane_id.startswith('ultimate:'):  # The window forwards from an Ultimate that bld does not know.
         return store.shown(os.path.basename(lane_id))
@@ -39,6 +42,8 @@ def _label(db, lane_id):
 
 def _title(db, lane_id):
     """The lane with its folder's name, and with its id when another lane looks the same."""
+    if lane_id and lane_id.startswith('mcp:'):
+        return 'MCP agent ' + labels._name(_label(db, lane_id))
     row = _lane(db, lane_id)
     if row is None:
         return (f'Pi Durable agent {labels._name(os.path.basename(lane_id))}, which bld does not know'
@@ -99,6 +104,12 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
          from_session=None, item=None, source=None, note=None, repeat_key=None):
     """Store one message inside the caller's `write` and return its id. Raises Refused when it cannot be delivered."""
     def destination(lane_id):
+        if lane_id.startswith('mcp:'):
+            from bldlib import mcp
+            row = mcp._names().get(_label(db, lane_id).casefold())
+            if sender != 'lane' or to_session is not None or not row or mcp.recipient(row)['id'] != lane_id:
+                raise Refused('no_lane', 'That MCP agent is no longer available. See the names with: bld lanes')
+            return mcp.recipient(row)
         lane = _lane(db, lane_id)
         if lane and lane['provider'] == 'codex':
             raise Refused('codex', 'Write in Codex itself. This lane cannot receive messages through bld.')
@@ -149,6 +160,8 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
     row['thread'] = first['thread'] if first else row['id']
     units = labels.size(finished(db, row))
     limit = ANSWER_LIMIT if sender == 'owner_answer' else labels.LIMIT
+    if lane['provider'] == 'mcp':
+        limit -= labels.size(MCP_REPEAT) + 100  # Leave room for the age and a retry on the same read.
     if units > limit:
         raise Refused('too_long', f'The message is {units - limit} characters too long: with its label it may have {limit}. '
                                   'Shorten it, or send only the path of the file that holds it.')
@@ -161,6 +174,8 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
 def wake(db, message_id):
     """After the commit. The waiter of a Claude Code lane sees the notebook by itself; Ultimate has to be called."""
     row = db.execute('SELECT * FROM messages WHERE id = ?', (message_id,)).fetchone()
+    if row['to_lane'].startswith('mcp:'):
+        return {'state': row['state'], 'reason': 'mcp'}
     lane = _lane(db, row['to_lane'])
     if lane['provider'] == 'ultimate' and row['state'] in ('waiting', 'woken'):
         from bldlib import ultimate
@@ -413,7 +428,11 @@ def _sent(db, message_id):
 
 def _say_saved(db, message_id):
     result = wake(db, message_id)
-    lane = _lane(db, db.execute('SELECT to_lane FROM messages WHERE id = ?', (message_id,)).fetchone()['to_lane'])
+    target = db.execute('SELECT to_lane FROM messages WHERE id = ?', (message_id,)).fetchone()['to_lane']
+    if result['reason'] == 'mcp':
+        print(f'Saved for {_title(db, target)}: message {message_id}. bld cannot wake this agent. It must call read_messages.')
+        return
+    lane = _lane(db, target)
     name, why = _title(db, lane['id']), stuck(db, lane)
     print(f'Saved for {name}: message {message_id}.')
     if why:

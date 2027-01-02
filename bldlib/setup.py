@@ -117,6 +117,10 @@ def _free(path):
     return next(name for name in (path, *(f'{path}-{one}' for one in range(2, 1000))) if not os.path.lexists(name))
 
 
+def _mcp_files(here):
+    return {name for name in here if (name == 'mcp.json' or re.fullmatch(r'mcp-(\.names|\w[\w.-]{0,39})\.lock', name)) and _is(name)}
+
+
 def _own_names(log):
     """The names in bld's folder that are bld's, for the journal: what it noted before, and each one that is still free.
 
@@ -128,6 +132,7 @@ def _own_names(log):
         made = set()
         if _own_notebook():
             made = {name for name in here & {*KEEPS, 'cards-read', 'lanes'} if (lanes.own_server() if name == 'lanes' else _is(name))}
+            made.update(_mcp_files(here))
         others = here - made
         if 'user' in others and _own_user():
             made, others = made | {'user'}, others - {'user'}
@@ -2793,6 +2798,7 @@ def _undo(held, alone=False):
     notes += [one for one in log.get('kept', []) if not any(one in note for note in notes)]  # What a later setup had to name.
     if 's' in made:
         _end_connections()
+    made.extend(_mcp_files(os.listdir(_in_home())))
     for name in sorted(set(made) - {*LAST, *STAY, 'lanes', 'telemetry', *([] if notebook else KEEPS)}):
         attempt(_in_home(name), lambda: remove(name))
     if failed:

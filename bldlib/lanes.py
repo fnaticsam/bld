@@ -59,6 +59,9 @@ def _session_lane_id(db, session_id):
 
 
 def _available(db, provider, name, lane_id, lasting=True):
+    from bldlib import mcp
+    if name.strip().casefold() in mcp.agents():
+        raise store.Refused('taken', 'That name belongs to an MCP agent. Choose another name.')
     if re.fullmatch('l-[0-9a-fA-F]{16}', name) and not db.execute('SELECT 1 FROM lanes WHERE id = ? AND name = ?', (lane_id, name)).fetchone():
         raise store.Refused('bad_name', 'That name looks like a lane id. Choose another name.')
     others = db.execute("""SELECT id, provider, lasting FROM lanes WHERE (id = ? OR (? AND name = ?))
@@ -92,13 +95,18 @@ def _holds(pid):
     return ultimate.holds(pid)
 
 
-def _ultimate_name(db, folder):
+def _default_name(db, folder, session_lane=None):
+    from bldlib import mcp
+    reserved = mcp.agents()
     base = name = os.path.basename(folder)
+    if session_lane and name.strip().casefold() not in reserved:
+        return name or folder
+    tag = '-claude' if session_lane else '-pi'
     number = 0
-    while any(row['lasting'] or live(db, row['id']) for row in
+    while name.strip().casefold() in reserved or any(row['id'] != session_lane and (row['lasting'] or live(db, row['id'])) for row in
               db.execute("SELECT id, lasting FROM lanes WHERE name = ? AND (? OR provider != 'ultimate')", (name, number))):
         number += 1
-        suffix = '-pi' if number == 1 else f'-pi-{number}'
+        suffix = tag if number == 1 else f'{tag}-{number}'
         name = base[:40 - len(suffix)] + suffix
     return name
 
@@ -119,7 +127,7 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
         if provider == 'ultimate':
             lane_id = _lasting_id(db, provider, folder, None)
             known = db.execute('SELECT name FROM lanes WHERE id = ?', (lane_id,)).fetchone()
-            name, lasting = (known['name'] if known else name or _ultimate_name(db, folder)), True
+            name, lasting = (known['name'] if known else name or _default_name(db, folder)), True
         elif name and NAME.fullmatch(name):
             lane_id, lasting = _lasting_id(db, provider, folder, name), True
         elif lane:
@@ -129,7 +137,8 @@ def register(db, provider, session_id, pid, folder, name=None, transcript=None, 
         if lasting:
             _available(db, provider, name, lane_id)
         if not lasting or _taken(db, lane_id, session_id, pid, started):
-            lane_id, name, lasting, tmux = _session_lane_id(db, session_id), os.path.basename(folder) or folder, False, None
+            lane_id, lasting, tmux = _session_lane_id(db, session_id), False, None
+            name = _default_name(db, folder, lane_id)
             _available(db, provider, name, lane_id, False)
             if _taken(db, lane_id, session_id, pid, started):
                 raise store.Refused('lane_runs', 'Another session holds that lane. Close it first.')
@@ -193,6 +202,11 @@ def find(db, name, *, message=False):
         listed = '\n'.join(f'  id:{row["id"]}  {label(row)} in {store.shown(row["folder"])}' for row in [exact, *others])
         raise store.Refused('several_lanes', f'"{name}" names one lane and is the id of another. Choose a destination from this list:\n{listed}')
     if not rows:
+        if message:
+            from bldlib import mcp
+            agent = mcp.agents().get(name.casefold())
+            if agent:
+                return mcp.recipient(agent)
         raise store.Refused('no_lane', f'There is no lane "{store.shown(name)}". See them all with: bld lanes')
     if len(rows) > 1:
         listed = '\n'.join(f'  {row["id"]}  {row["provider"]} in {store.shown(row["folder"])}' for row in rows)
@@ -1279,6 +1293,9 @@ def command_lanes(arguments):
     if arguments:
         print(store.as_json(found))
         return 0
+    from bldlib import mcp
+    found.extend(dict(name=row['name'], state='unknown', agent='MCP', folder='', stuck=None)
+                 for row in mcp.agents().values())
     if not found:
         print('No lanes yet. Start one with: bld start NAME')
     wide = max((len(one['name']) for one in found), default=0)

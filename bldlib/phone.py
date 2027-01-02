@@ -21,6 +21,10 @@ LIVE = 'coalesce(used, paired) >= ?'
 ROUNDS = 4_000_000  # about half a second: eight digits must not be found from the notebook while the code lives
 SUDO = '/usr/bin/sudo'
 AGENT = re.compile(r'(.*/)?(claude|codex|ultimate)([.-][^/]*)?|.*/claude/versions/.*|.*/claude-code/.*'
+                   r'|(.*/)?(gemini|gemini-cli|cursor-agent|agent|copilot|opencode|aider|amp|droid|kiro-cli|pi|qwen|cline|goose|vibe|auggie|crush|kilo)(\.[cm]?js)?'
+                   r'|(.*/)?(@google/gemini-cli|@qwen-code/qwen-code)/dist/index\.js'
+                   r'|(.*/)?(@github/copilot|cursor-agent(/versions/[^/]+)?)/index\.js'
+                   r'|(.*/)?pi-coding-agent/dist/(bundle/)?cli\.js'
                    r'|(.*/)?(server/main|bin/ultimate)\.ts')
 
 

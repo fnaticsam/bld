@@ -42,6 +42,8 @@ An agent can fake the numbers. Lines of code say nothing about quality. Run `bld
 ## Agents and messages
 
 - **Identity.** bld never types into a terminal or presents a message from one agent to another as yours. Messages identify the sender and wake an idle agent.
+- **MCP.** bld cannot wake an agent connected through MCP. Any program running as your user can start the same `bld mcp NAME` command. A message counts as read once bld hands it to the agent’s program, even if the program has given up waiting.
+- **Terminal commands.** When checking who typed a command, bld recognises agents by program name and cannot recognise every agent.
 - **Crashes and moves.** If bld crashes during handover to Claude Code, a message marked `unknown` is not offered again and may never have arrived. Pi Durable can collect a message it has not confirmed again, with the same request ID to prevent duplicates. If an agent asks a question in the moment its chat moves to another lane, the card can appear under the old lane and cannot be answered there. The same can happen when you take back another computer’s right to answer while one of its answers still waits.
 - **Local programs.** Any program running as your user can change bld and the files of its window. bld checks only the saved commit of the window, so it does not notice when another program has changed the window’s files. Anyone who can write to bld’s database as your user can also record an answer there. bld does not protect you from that.
 - **Claude Code settings.** A session using a different `CLAUDE_CONFIG_DIR` from the one used during setup gets no lane.
