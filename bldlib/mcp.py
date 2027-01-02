@@ -169,7 +169,7 @@ def _serve(name, identity, mailbox, source, sink):
 
 
 def _name(name):
-    if not lanes.NAME.fullmatch(name) or name.casefold() in ('owner', 'the-owner', 'bld', 'ultimate', 'bossman', 'claude', 'codex', 'list', 'allow', 'remove'):
+    if not lanes.NAME.fullmatch(name) or name.casefold() in ('owner', 'the-owner', 'bld', 'ultimate', 'bossman', 'claude', 'codex', 'gemini', 'list', 'allow', 'remove'):
         raise Refused('name', 'Choose a distinct name of 1 to 40 letters, digits, dots, dashes or underscores. Start with a letter, digit or underscore.')
     return name.casefold()
 

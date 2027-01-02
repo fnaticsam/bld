@@ -24,7 +24,8 @@ import time
 
 from bldlib import codex, procs, store
 
-AGENTS = ('claude', 'codex', 'ultimate')
+READ_ONLY = ('codex', 'gemini')
+AGENTS = ('claude', 'ultimate', *READ_ONLY)
 NAME = re.compile(r'\w[\w.-]{0,39}')
 SESSION = re.compile('[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 FEED_STATES = {'busy': 'working', 'working': 'working', 'asking': 'waiting', 'waiting': 'waiting', 'blocked': 'waiting',
@@ -58,20 +59,30 @@ def _session_lane_id(db, session_id):
     return _id('session', _host(db), session_id)
 
 
+# Format 1 has one provider for terminal-only lanes. Its unused port distinguishes
+# Gemini so older versions still deny messages, questions and MCP access.
+def agent_of(row):
+    return 'gemini' if row['provider'] == 'codex' and row['port'] == -1 else row['provider']
+
+
 def _available(db, provider, name, lane_id, lasting=True):
     from bldlib import mcp
     if name.strip().casefold() in mcp.agents():
         raise store.Refused('taken', 'That name belongs to an MCP agent. Choose another name.')
     if re.fullmatch('l-[0-9a-fA-F]{16}', name) and not db.execute('SELECT 1 FROM lanes WHERE id = ? AND name = ?', (lane_id, name)).fetchone():
         raise store.Refused('bad_name', 'That name looks like a lane id. Choose another name.')
-    others = db.execute("""SELECT id, provider, lasting FROM lanes WHERE (id = ? OR (? AND name = ?))
-                           AND (provider = 'codex') != (? = 'codex')""", (lane_id, lasting, name, provider))
+    others = db.execute("""SELECT * FROM lanes WHERE id = ? OR (? AND name = ?)""", (lane_id, lasting, name))
     for other in others:
+        existing = agent_of(other)
+        if existing == provider or (existing not in READ_ONLY and provider not in READ_ONLY):
+            continue
         if other['id'] == lane_id or other['lasting'] or live(db, other['id']):
-            raise store.Refused('taken', f'That name belongs to a {other["provider"]} lane. Choose another name.')
+            raise store.Refused('taken', f'That name belongs to a {existing} lane. Choose another name.')
 
 
 def _save_lane(db, lane_id, provider, name, folder, lasting, port=None):
+    if provider == 'gemini':
+        provider, port = 'codex', -1
     now = time.time()
     db.execute('''INSERT INTO lanes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE
                   SET provider = excluded.provider, name = excluded.name, seen = excluded.seen, port = coalesce(excluded.port, port)''',
@@ -113,6 +124,8 @@ def _default_name(db, folder, session_lane=None):
 
 def register(db, provider, session_id, pid, folder, name=None, transcript=None, tmux=None, port=None):
     """Bind a session to its running process and to its lane, and return the lane's id."""
+    if provider in READ_ONLY:
+        raise store.Refused(provider, f'{provider.title()} cannot register for messages or questions.')
     started = procs.born(pid)
     if started is None:
         raise store.Refused('process_gone', 'That agent has already stopped. Start it again.')
@@ -209,7 +222,7 @@ def find(db, name, *, message=False):
                 return mcp.recipient(agent)
         raise store.Refused('no_lane', f'There is no lane "{store.shown(name)}". See them all with: bld lanes')
     if len(rows) > 1:
-        listed = '\n'.join(f'  {row["id"]}  {row["provider"]} in {store.shown(row["folder"])}' for row in rows)
+        listed = '\n'.join(f'  {row["id"]}  {agent_of(row)} in {store.shown(row["folder"])}' for row in rows)
         raise store.Refused('several_lanes', f'Several lanes are called "{store.shown(name)}". Use the id of the one you mean:\n{listed}')
     return rows[0]
 
@@ -414,11 +427,11 @@ def _claude_says(listed):
     return {'session_id': listed['sessionId'], 'pid': pid} if known else {}
 
 
-def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None):
+def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None, local=True):
     """Every lane as (row, live session or None, state, Claude's own title, what keeps messages from it, its running process).
     A running process has a pid and, if its chat is known, a session_id."""
     asked = time.time()
-    starts = codex_lanes and db.execute("SELECT lane, pid, started FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex'").fetchall()
+    starts = codex_lanes and db.execute("SELECT lane, pid, started FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex' AND port IS NOT -1").fetchall()
     if starts:
         end, views = time.monotonic() + 1, {row['lane']: (None, None, 'unknown', None) for row in starts}
         worker = threading.Thread(target=codex.discover, args=(starts, views, end), daemon=True)
@@ -431,6 +444,13 @@ def _all(db, listed=None, ultimates=True, codex_lanes=True, limit=None):
     found = []
     for lane in db.execute('SELECT * FROM lanes WHERE lasting OR id IN (SELECT lane FROM sessions WHERE state != \'ended\') ORDER BY project, name'):
         if lane['provider'] == 'ultimate' and not ultimates:  # To ask one that hangs takes two seconds.
+            continue
+        if agent_of(lane) == 'gemini':
+            if local:
+                from bldlib import gemini
+                state, process, seen = gemini.view(db, lane['id'])
+                if process or lane['seen'] >= asked - store.KEEP:
+                    found.append(({**lane, 'provider': 'gemini', 'port': None, 'seen': seen or lane['seen']}, None, state, None, None, process))
             continue
         if lane['provider'] == 'codex':
             if not codex_lanes:
@@ -486,10 +506,10 @@ def health(db):
              'text': f'{running} running.' if running else 'No lane is running.'}]
 
 
-def feed(db, limit=3, codex_lanes=True):
+def feed(db, limit=3, codex_lanes=True, local=True):
     """The lane list as the window reads it. Ultimate lanes are not in it: the window has them from its own settings."""
     now, host, rows = store.stamp(time.time()), _host_now(), []
-    for lane, session, state, title, stuck, process in _all(db, ultimates=False, codex_lanes=codex_lanes, limit=limit):
+    for lane, session, state, title, stuck, process in _all(db, ultimates=False, codex_lanes=codex_lanes, limit=limit, local=local):
         row = {'id': lane['id'], 'host': host, 'project': lane['project'], 'name': label(lane), 'agent': lane['provider'], 'state': state,
                'task': title if title != lane['name'] else None, 'last_activity': store.stamp(session['seen'] if session else lane['seen']),
                'workers': None, 'repo': lane['folder'], **process}
@@ -498,9 +518,9 @@ def feed(db, limit=3, codex_lanes=True):
                                           (session['id'],)).fetchone()[0]
             if session['tmux']:
                 row.update(socket='lanes', session=session['tmux'])
-        elif lane['provider'] == 'codex' and process:
+        elif lane['provider'] in READ_ONLY and process:
             row.update(socket='lanes', session=_terminal(lane['id'], lane['name']), questions=0)
-            if 'session_id' in process:
+            if lane['provider'] == 'codex' and 'session_id' in process:
                 row['thread_id'] = process['session_id']
         if stuck:
             row.update(deaf_since=_when(stuck['since']), deaf_reason=stuck['reason'])
@@ -596,7 +616,7 @@ def _sessions():
 
 def _to_go_on(lane):
     if lane['lasting']:
-        return f'bld start {_typed(lane["name"])} --agent {lane["provider"]} {_typed(lane["folder"])}'
+        return f'bld start {_typed(lane["name"])} --agent {agent_of(lane)} {_typed(lane["folder"])}'
     return f'cd {_typed(lane["folder"])} && claude --resume'  # Without a lasting name it is a Claude Code that somebody opened by hand.
 
 
@@ -949,7 +969,7 @@ exec "$@"
 """
 
 
-def _run(db, lane_id, terminal, folder, command, ultimate=False, is_codex=False):
+def _run(db, lane_id, terminal, folder, command, ultimate=False, read_only=False):
     _serve()
     environment = _environment(ultimate)
     update = list(environment)
@@ -978,7 +998,7 @@ def _run(db, lane_id, terminal, folder, command, ultimate=False, is_codex=False)
     left = until - time.clock_gettime(time.CLOCK_MONOTONIC)
     if left <= 0 or _ask_tmux('wait-for', '-S', channel, limit=left, starting=True).returncode:
         raise _start_unknown()
-    if is_codex:
+    if read_only:
         while procs.alive(pid, started) and time.clock_gettime(time.CLOCK_MONOTONIC) < until:
             if codex.launched(pid):
                 return
@@ -1008,7 +1028,7 @@ def _command(function):
 
 @_command
 def command_start(arguments):
-    usage = store.Refused('usage', 'Use: bld start NAME [--agent claude|codex|ultimate] [FOLDER]')
+    usage = store.Refused('usage', 'Use: bld start NAME [--agent claude|codex|gemini|ultimate] [FOLDER]')
     agent, rest = None, list(arguments)
     if '--agent' in rest:
         at = rest.index('--agent')
@@ -1046,17 +1066,21 @@ def _start(name, agent, folder, task=None):
                 db = opened.enter_context(store.notebook())
             lane_id = _lasting_id(db, agent, folder, name)
             _available(db, agent, name, lane_id)
-            if agent == 'codex':
-                command = codex.command(_setup('codex'))
+            if agent in READ_ONLY:
+                if agent == 'gemini':
+                    from bldlib import caller
+                    if caller.who():
+                        raise store.Refused('gemini', 'Start Gemini in a local terminal with bld start NAME --agent gemini FOLDER.')
+                command = codex.command(_setup(agent), agent)
             elif agent == 'claude':
                 if not claude:
                     raise store.Refused('no_agent', 'claude is not installed, or not on your PATH.')
                 command = [claude, '--name', name, *filter(None, [task])]
             store.tidy(db)
             terminal = _terminal(lane_id, 'ultimate' if agent == 'ultimate' else name)
-            running = codex.running(db, lane_id) if agent == 'codex' else live(db, lane_id)
+            running = codex.running(db, lane_id) if agent in READ_ONLY else live(db, lane_id)
             if running or _runs(terminal):
-                if agent == 'codex':
+                if agent in READ_ONLY:
                     if not running:
                         raise store.Refused('lane_runs', _remaining(db, name, lane_id))
                     if not _runs(terminal):
@@ -1072,9 +1096,9 @@ def _start(name, agent, folder, task=None):
                 _available(db, agent, name, lane_id)
                 _save_lane(db, lane_id, agent, name, folder, True)
             try:
-                _run(db, lane_id, terminal, folder, command, agent == 'ultimate', agent == 'codex')
+                _run(db, lane_id, terminal, folder, command, agent == 'ultimate', agent in READ_ONLY)
             except BaseException:
-                if agent == 'codex':
+                if agent in READ_ONLY:
                     _close_pane(terminal, codex.running(db, lane_id))
                 raise
         look = _to_open(db, name, lane_id)
@@ -1087,8 +1111,8 @@ def _start(name, agent, folder, task=None):
         if not _runs(terminal):
             if agent == 'ultimate':
                 raise store.Refused('not_started', 'The Pi Durable agent stopped before it was ready. Run bld check, then try again with bld start.')
-            if agent == 'codex':
-                raise store.Refused('not_started', 'Codex stopped before it was ready. Check its installation and run bld setup.')
+            if agent in READ_ONLY:
+                raise store.Refused('not_started', f'{agent.title()} stopped before it was ready. Check its installation and run bld setup.')
             raise store.Refused('not_started', f'{agent} stopped before it was ready. See why with: cd {_typed(folder)} && {os.path.basename(command[0])}')
         return agent == 'claude' and not live(db, lane_id), look, folder
 
@@ -1102,7 +1126,7 @@ _first = {}  # What this process started: the lane, since when, and what went wr
 
 def _first_of(answers):
     folder = answers['projects'][0]['folder']
-    agent = next(one for one in ('claude', 'ultimate', 'codex') if one in answers['agents'])
+    agent = next(one for one in AGENTS if one in answers['agents'])
     return (re.sub('[^A-Za-z0-9._-]+', '-', os.path.basename(folder)).strip('-.')[:40] or 'project'), agent, folder
 
 
@@ -1139,19 +1163,20 @@ def first_state(answers):
             return {**found, 'is': 'answered', 'answer': store.shown(', '.join(labels) or next(filter(None, words or ()), '') or 'something of your own').replace('\n', ' ')[:200], 'say': None}
         if asked and asked['state'] in ('open', 'answered'):
             return {**found, 'is': 'asks', 'say': None}
-        if live(db, lane) or agent == 'codex' and codex.running(db, lane):
+        if live(db, lane) or agent in READ_ONLY and codex.running(db, lane):
             return {**found, 'is': 'working'}
         return {**found, 'is': 'failed' if 'failed' in _first or not _runs(agent_terminal) else 'starting'}
 
 
 def _meant(db, name, agent):
     """The kind of agent and the folder of the one lane with this name, or a new one in the current folder."""
-    rows = db.execute('SELECT * FROM lanes WHERE lasting AND name = ? AND coalesce(?, provider) = provider ORDER BY created', (name, agent)).fetchall()
+    rows = [row for row in db.execute('SELECT * FROM lanes WHERE lasting AND name = ? ORDER BY created', (name,))
+            if agent is None or agent_of(row) == agent]
     if len(rows) > 1:
-        listed = '\n'.join(f'  bld start {_typed(name)} --agent {row["provider"]} {_typed(row["folder"])}' for row in rows)
+        listed = '\n'.join(f'  bld start {_typed(name)} --agent {agent_of(row)} {_typed(row["folder"])}' for row in rows)
         raise store.Refused('several_lanes', f'Several lanes are called "{store.shown(name)}". Start the one you mean:\n{listed}')
     if rows:
-        return rows[0]['provider'], rows[0]['folder']
+        return agent_of(rows[0]), rows[0]['folder']
     folder = os.path.realpath(os.getcwd())
     if agent:
         _available(db, agent, name, _lasting_id(db, agent, folder, name))
@@ -1211,11 +1236,11 @@ def _until_ultimate_is_up(db, name, folder, terminal, look):
 
 
 def _remaining(db, name, lane_id):
-    return f'Codex has stopped. Open the remaining panes with {_to_open(db, name, lane_id)} and close them before starting again.'
+    return f'The agent has stopped. Open the remaining panes with {_to_open(db, name, lane_id)} and close them before starting again.'
 
 
 def _no_terminal(start):
-    return store.Refused('lane_runs', f'Codex process {start["pid"]} is still running without its terminal. Wait for it to stop.')
+    return store.Refused('lane_runs', f'The agent process {start["pid"]} is still running without its terminal. Wait for it to stop.')
 
 
 @_command
@@ -1226,7 +1251,7 @@ def command_close(arguments):
     with changes.alone(wait_for_start=True), store.notebook() as db:
         lane = find(db, arguments[0], message=True)
         if lane['provider'] != 'codex':
-            raise store.Refused('not_codex', 'bld close is only for Codex lanes.')
+            raise store.Refused('not_codex', 'bld close is only for Codex and Gemini lanes.')
         terminal = _terminal(lane['id'], lane['name'])
         start = codex.running(db, lane['id'])
         if _close_pane(terminal, start):
@@ -1236,10 +1261,10 @@ def command_close(arguments):
         if not _runs(terminal):
             if start:
                 raise _no_terminal(start)
-            raise store.Refused('gone', 'That Codex has stopped. Start it again with bld start.')
+            raise store.Refused('gone', f'That {agent_of(lane).title()} has stopped. Start it again with bld start.')
         if not start:
             raise store.Refused('gone', _remaining(db, lane['name'], lane['id']))
-        raise store.Refused('gone', 'Cannot find the pane that started this Codex. Nothing was closed.')
+        raise store.Refused('gone', 'Cannot find the pane that started this agent. Nothing was closed.')
 
 
 def _close_pane(terminal, start):
@@ -1256,7 +1281,7 @@ def _close_pane(terminal, start):
                 while procs.alive(start['pid'], start['started']):
                     left = until - time.monotonic()
                     if left <= 0:
-                        raise store.Refused('lane_runs', f'The pane closed but Codex process {pid} is still running.')
+                        raise store.Refused('lane_runs', f'The pane closed but agent process {pid} is still running.')
                     time.sleep(min(0.1, left))
                 return True
     return False
@@ -1274,7 +1299,7 @@ def command_open(arguments):
         if session and lane['provider'] == 'codex':
             raise _no_terminal(session)
         raise store.Refused('not_here', f'"{label(lane)}" runs in a terminal of its own. Look for it there.' if session else
-                            f'"{label(lane)}" is not running. Start it with: bld start {_typed(label(lane))} --agent {lane["provider"]} {_typed(lane["folder"])}')
+                            f'"{label(lane)}" is not running. Start it with: bld start {_typed(label(lane))} --agent {agent_of(lane)} {_typed(lane["folder"])}')
     if not sys.stdin.isatty() or os.environ.get('TERM', 'dumb') == 'dumb':
         raise store.Refused('no_terminal', 'This needs a real terminal. Over ssh use: ssh -t')
     os.environ.pop('TMUX', None)
@@ -1300,7 +1325,8 @@ def command_lanes(arguments):
         print('No lanes yet. Start one with: bld start NAME')
     wide = max((len(one['name']) for one in found), default=0)
     for one in found:
-        print(f'{one["name"]:{wide}}  {one["state"]:8}  {one["agent"]:8}  {store.shown(one["folder"])}')
+        agent = 'Gemini' if one['agent'] == 'gemini' else one['agent']
+        print(f'{one["name"]:{wide}}  {one["state"]:8}  {agent:8}  {store.shown(one["folder"])}')
         if one['stuck'] and one['state'] != 'offline':
             print(f'{"":{wide}}  takes no messages: {one["stuck"]["fix"]}')
     return 0

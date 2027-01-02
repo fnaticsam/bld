@@ -33,6 +33,12 @@ def _lane(db, name):
     return row and row['id']
 
 
+def _messages_allowed(db, lane):
+    row = db.execute('SELECT provider, port FROM lanes WHERE id = ?', (lane,)).fetchone()
+    if row and lanes.agent_of(row) == 'gemini':
+        raise Refused('gemini', 'Write and answer permissions in Gemini itself. This lane cannot send or receive messages or questions.')
+
+
 def tell(db, session, text, actor, key, source=None, note=None):
     """Save the owner's own message for one session, or a forward: `text` are then the quoted words, `source` says
     where they stood ({'lane', 'session', 'writer'}) and `note` is what the owner adds."""
@@ -49,6 +55,7 @@ def tell(db, session, text, actor, key, source=None, note=None):
             raise INVALID
         known = db.execute('SELECT lane FROM sessions WHERE id = ?', (source['session'],)).fetchone()
         lane = known['lane'] if known else _lane(db, source['lane'])
+        _messages_allowed(db, lane)
         stranger = lane is None  # An Ultimate that bld does not know. Nothing the window says about it can be proved.
         if stranger:
             lane = store.shown(source['lane'])[:1024]
@@ -170,6 +177,7 @@ def _forward(db, asked):
 def _send(db, asked):
     if caller.who() is None:
         raise FORBIDDEN
+    _messages_allowed(db, asked.lane)
     about = asked.prompt or asked.permission
     if (not all((asked.actor, asked.lane, asked.session, asked.key)) or not KEY.fullmatch(asked.key)
             or not ACTOR.fullmatch(asked.actor)

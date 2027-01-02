@@ -44,7 +44,64 @@ def _settings_text(settings, indent):
     return re.sub('"\ud800([-+0-9.eE]+)"', r'\1', text)
 
 
-def read_json(path, exact=False):
+def _uncomment(text):
+    # Keep offsets into the original, including CRLF and comments between fields.
+    return re.sub(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/',
+                  lambda m: m[0] if m[0][0] == '"' else ' ' * len(m[0]), text, flags=re.S)
+
+
+def _hook_text(path, old, settings):
+    """Only splice the changed members of hooks and its event arrays."""
+    original = old or '{}\n'
+    plain = _uncomment(original)
+    decoder = json.JSONDecoder(parse_int=_Number, parse_float=_Number)
+
+    def decode(at):
+        return decoder.raw_decode(plain, at)
+
+    spaces = re.compile(r'\s*')
+
+    def skip(at):
+        return spaces.match(plain, at).end()
+
+    def edit(at, new):
+        mapping = isinstance(new, dict)
+        cursor = at + 1
+        kept, fields = [], set()
+        index = 0
+        while plain[skip(cursor)] not in '}]':
+            left = cursor
+            if plain[skip(cursor)] == ',':
+                left = skip(cursor) + 1
+            start = value = skip(left)
+            if mapping:
+                key, after = decode(start)
+                fields.add(key)
+                value = skip(skip(after) + 1)
+            item, cursor = decode(value)
+            if mapping and key not in new:
+                continue
+            if not mapping:
+                if index == len(new) or new[index] != item:
+                    continue
+                index += 1
+            body = edit(value, new[key]) if mapping and item != new[key] else original[value:cursor]
+            kept.append(original[left:value] + body)
+        if mapping:
+            additions = [json.dumps(k) + ': ' + json.dumps(v) for k, v in new.items() if k not in fields]
+        else:
+            additions = [json.dumps(v) for v in new[index:]]
+        prefix = re.match(r'\s*', original[at + 1:])[0] or (' ' if kept else '')
+        return original[at] + ','.join(kept + [prefix + v for v in additions]) + original[cursor:skip(cursor) + 1]
+
+    start = skip(0)
+    text = original[:start] + edit(start, settings) + original[decode(start)[1]:]
+    if decoder.decode(_uncomment(text)) == settings:
+        return text
+    raise unclear(path, 'could not preserve Gemini settings. Nothing was written.')
+
+
+def read_json(path, exact=False, comments=False):
     """The settings in a file, {} when there is none. Refuses what a plain reader hides: a name that stands there twice."""
     def once(pairs):
         names = [name for name, _ in pairs]
@@ -56,7 +113,10 @@ def read_json(path, exact=False):
     whole = path.endswith('/.ultimate/settings.json') or os.path.realpath(os.path.dirname(path)) == os.path.realpath(store.home())
     try:
         with open(path, encoding='utf-8', opener=store.no_wait) as file:
-            value = json.load(file, object_pairs_hook=once, parse_float=_Number if exact else float, parse_int=_Number if exact else int)
+            text = file.read()
+            if comments or path.endswith('/.gemini/settings.json'):
+                text = _uncomment(text)
+            value = json.loads(text, object_pairs_hook=once, parse_float=_Number if exact else float, parse_int=_Number if exact else int)
     except FileNotFoundError:
         return {}
     except json.JSONDecodeError as error:
@@ -452,13 +512,17 @@ def finish(change, log):
             same = entry and _ours(path, entry) == 'same'
             lost = same and unusable(path, entry)  # From another text than the one that was copied, what the owner had would go.
             base = _saved(entry) if same and not lost else path
-            settings = read_json(base, exact=True) if base else {}
+            gemini = change.get('group') == 'Gemini'
+            settings = read_json(base, exact=True, comments=gemini) if base else {}
             old = _bytes(base).decode() if base and os.path.exists(base) else ''
             missing = [one for one in value if not _holds(settings, *one)]
             for keys, item in missing:
                 _add(settings, keys, item)
             indent = re.match(r'\s*\{\s*?\n([ \t]+)"', old)
-            text = _settings_text(settings, indent.group(1) if indent else 2) + '\n' if missing else old
+            if gemini and missing:
+                text = _hook_text(path, old, settings)
+            else:
+                text = _settings_text(settings, indent.group(1) if indent else 2) + '\n' if missing else old
             change['value'] = [one for one in entry['value'] if one not in missing and _holds(settings, *one)] + missing if lost else missing
         change['text'], change['after'] = text, hashlib.sha256(text.encode()).hexdigest()
         if change['now'] is None and not text:
@@ -663,7 +727,7 @@ def _parted(path, entry, saved):
     """The settings without bld's part, and that part."""
     if os.stat(path).st_uid != os.getuid():
         raise unclear(path, 'it belongs to another user, so bld does not write there.')
-    settings, before = read_json(path, exact=True), read_json(saved, exact=True) if saved else {}
+    settings, before = read_json(path, exact=True), read_json(saved, exact=True, comments=entry.get('group') == 'Gemini') if saved else {}
     try:
         out = [one for at, one in enumerate(entry['value']) if one not in entry['value'][:at] and _holds(settings, *one)]
         for keys, item in out:
@@ -683,7 +747,9 @@ def _take_out(path, entry, saved):
         number, copied = number + 1, f'{path}.before-undo-{number + 1}'
     copy(path, copied, None, True)  # The owner may close the file just now.
     expected = hashlib.sha256(old).hexdigest()
-    if settings or saved:
+    if (settings or saved) and entry.get('group') == 'Gemini':
+        write(path, _hook_text(path, text, settings), expected)
+    elif settings or saved:
         indent = re.match(r'\s*\{\s*?\n([ \t]+)"', text)
         write(path, _settings_text(settings, indent.group(1) if indent else 2 if '\n' in text.strip() else None)
               + '\n' * text.endswith('\n'), expected)

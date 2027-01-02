@@ -22,9 +22,12 @@ def installation(program, home):
 
 
 if __name__ == '__main__':
-    saved = json.loads(sys.argv[1])
+    saved, agent = json.loads(sys.argv[1]), sys.argv[2]
     if installation(saved['program'], saved['home']) != saved:
-        sys.exit('Codex changed. Run bld setup again.')
+        sys.exit(f'{agent.title()} changed. Run bld setup again.')
+    if agent == 'gemini':
+        os.environ['GEMINI_CLI_HOME'] = saved['home']
+        os.execv(saved['real'], [saved['program']])
     os.environ['CODEX_HOME'] = saved['home']
     os.execv(saved['real'], [saved['program'], '--no-daemon'])
 
@@ -32,10 +35,10 @@ if __name__ == '__main__':
 from bldlib import procs, store, tokens
 
 
-def command(saved):
+def command(saved, agent='codex'):
     if not isinstance(saved, dict) or installation(saved.get('program'), saved.get('home', '')) != saved:
-        raise store.Refused('no_agent', 'Codex is missing, changed or not set up. Choose it in bld setup.')
-    return [sys.executable, '-I', '-S', os.path.abspath(__file__), json.dumps(saved)]
+        raise store.Refused('no_agent', f'{agent.title()} is missing, changed or not set up. Choose it in bld setup.')
+    return [sys.executable, '-I', '-S', os.path.abspath(__file__), json.dumps(saved), agent]
 
 
 def running(db, lane):
@@ -50,12 +53,13 @@ def launched(pid):
 
 
 def exclude(db, parents=None, pid=None):
-    for row in db.execute("""SELECT pid, started FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex'
-                            UNION SELECT pid, started FROM sessions JOIN lanes ON lane = lanes.id WHERE provider = 'codex' AND state != 'ended'"""):
+    for row in db.execute("""SELECT pid, started, port FROM starts JOIN lanes ON lane = lanes.id WHERE provider = 'codex'
+                            UNION SELECT pid, started, port FROM sessions JOIN lanes ON lane = lanes.id WHERE provider = 'codex' AND state != 'ended'"""):
         if parents is None:
             parents = [pid, *procs.ancestors(pid)]
         if row['pid'] in parents and procs.alive(row['pid'], row['started']):
-            raise store.Refused('codex', 'Codex and the programs it starts cannot use lane messages or questions.')
+            agent = 'gemini' if row['port'] == -1 else 'codex'
+            raise store.Refused(agent, f'{agent.title()} and the programs it starts cannot use lane messages or questions.')
 
 
 def _files(pid):
@@ -221,7 +225,7 @@ def _home():
 
 
 def _start(db, lane):
-    row = db.execute('''SELECT pid, started FROM starts JOIN lanes ON lane = lanes.id WHERE lane = ? AND provider = 'codex'
+    row = db.execute('''SELECT pid, started FROM starts JOIN lanes ON lane = lanes.id WHERE lane = ? AND provider = 'codex' AND port IS NOT -1
                         AND NOT EXISTS (SELECT 1 FROM starts other WHERE other.lane != starts.lane
                                         AND other.pid = starts.pid AND other.started = starts.started)''', (lane,)).fetchone()
     if not row or not procs.alive(*row) or not launched(row['pid']):

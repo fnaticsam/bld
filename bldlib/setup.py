@@ -25,10 +25,10 @@ from bldlib import changes, check, codex, lanes, messages, phone, procs, questio
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = '161e429174b76db6f14fb1826e314ff0e075570b'
+WINDOW_COMMIT = '9ef721daf96466e8e94cfd21498c95bfac689843'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
-FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry'
+FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry', 'gemini'
 KEEPS = 'notebook.sqlite3', 'notebook.sqlite3-wal', 'notebook.sqlite3-shm', 'errors.log', 'pictures'
 LAST = 'backups', 'settings.json', 'program', 'setup.json'  # Undo needs these to go on after a failure.
 NAMES = {*FOLDERS, *KEEPS, *LAST, 'window.log', 'cards-read', 'lanes', 'main.json', 'main.word', 'far.log', 'far.log.old', 'far.lock'}
@@ -349,10 +349,12 @@ def _read_agents(text):
 
 def _agents(names):
     agents = list(dict.fromkeys(names))
+    if 'gemini' in agents and not services.program('gemini'):
+        raise store.Refused('no_gemini', 'Install Gemini CLI first, or leave Gemini out of setup.')
     if 'codex' in agents and not services.program('codex'):
         raise store.Refused('no_codex', 'bld cannot find Codex on this computer. Install it first, or choose claude, ultimate, or both.')
     if not agents or not set(agents) <= set(lanes.AGENTS):
-        raise store.Refused('no_agent', 'Write claude, ultimate, or both with a comma between them.')
+        raise store.Refused('no_agent', 'Choose claude, ultimate, codex or gemini. Separate names with commas.')
     return agents
 
 
@@ -562,16 +564,17 @@ class Finder:
 
     def suggested(self):
         agents = self.old.get('agents', [])
-        if 'codex' in agents and not services.program('codex'):
+        if any(one in agents and not services.program(one) for one in lanes.READ_ONLY):
             there = [one['id'] for one in self.agents() if one['there']]
-            return [one for one in agents if one in there] or there
+            return [one for one in agents if one in there] or [one for one in there if one != 'gemini']
         return agents
 
     def agents(self):
-        claude, installed = bool(services.program('claude')), bool(services.program('codex'))
+        claude = bool(services.program('claude'))
         return [{'id': 'claude', 'there': claude, 'command': None if claude else 'curl -fsSL https://claude.ai/install.sh | bash'},
                 {'id': 'ultimate', 'there': True, 'command': None},
-                *([{'id': 'codex', 'there': installed, 'command': None}] if installed or 'codex' in self.old.get('agents', []) else [])]
+                *[{'id': name, 'there': installed, 'command': None} for name in lanes.READ_ONLY
+                  if (installed := bool(services.program(name))) or name in self.old.get('agents', [])]]
 
     def devices(self):
         """The owner's devices, then the saved ones that Tailscale does not show now."""
@@ -797,7 +800,7 @@ def checked(given, old, finder=None):
     agents = _agents(given['agents'])
     lacking = [one['id'] for one in finder.agents() if one['id'] in agents and not one['there']] if finder else []
     if lacking:
-        raise store.Refused('no_agent', f'{" and ".join({"claude": CLAUDE, "ultimate": ULTIMATE}[one] for one in lacking)} is not installed. Install it and look again, or leave it out.')
+        raise store.Refused('no_agent', f'{" and ".join({"claude": CLAUDE, "ultimate": ULTIMATE}.get(one, one.title()) for one in lacking)} is not installed. Install it and look again, or leave it out.')
     window_port, here, projects = _window_port(old), _running_ports(), []
     taken = {window_port}
     for folder in folders:
@@ -822,6 +825,11 @@ def checked(given, old, finder=None):
     # Lanes are known by these two: sessions of this program, with their records in this folder.
     claude, fleet = 'claude' in agents or _joined(), _fleet(given, old, devices, status)
     known = _known_by() if claude else {}
+    if 'gemini' in agents:
+        home = os.environ.get('GEMINI_CLI_HOME') or os.path.expanduser('~')
+        known['gemini'] = codex.installation(services.program('gemini'), home)
+        if not known['gemini']:
+            raise store.Refused('no_agent', 'Gemini must belong to you or root, and no other account may change it.')
     if 'codex' in agents:
         program = services.program('codex')
         known['codex'] = codex.installation(program, os.environ.get('CODEX_HOME') or os.path.expanduser('~/.codex'))
@@ -855,7 +863,9 @@ class TerminalWay:
             prompt = 'Which agents do you use in these projects? Write claude, ultimate or codex, separated by commas'
         elif 'codex' in old.get('agents', []):
             print('Codex is not installed, so you can continue without it.')
-        agents = _ask(prompt, ', '.join(finder.suggested() or there or ['claude']), _read_agents)
+        if 'gemini' in there:
+            prompt = 'Which agents do you use? Separate names with commas. Choose from ' + ', '.join(there)
+        agents = _ask(prompt, ', '.join(finder.suggested() or [one for one in there if one != 'gemini'] or ['claude']), _read_agents)
         ports, taken = {}, {_window_port(old)}
         for folder in folders if 'ultimate' in agents else ():
             port = _port(folder, old, here, taken)
@@ -1185,6 +1195,34 @@ def _claude_settings():
     return path
 
 
+def _gemini_hooks(saved):
+    from bldlib.gemini import STATES
+    path = os.path.join(saved['home'], '.gemini', 'settings.json')
+    if os.path.islink(path):
+        raise changes.unclear(path, 'Gemini settings must be a regular file, not a link.')
+    hooks = changes.read_json(path).get('hooks', {})
+    changes.need(path, isinstance(hooks, dict), 'hooks', 'an object')
+    command = shlex.join([sys.executable, '-IS', _in_home('program/bldlib/gemini.py'), _in_home()]) + ' >/dev/null 2>&1 || :'
+    if '$' in command or not command.isprintable():
+        raise changes.unclear(path, 'Choose paths for Python and bld without dollar signs or hidden characters. Gemini expands variables in hooks.')
+    additions = []
+    for event in STATES:
+        name = 'bld-observe-' + event
+        group = {'hooks': [dict(type='command', name=name, command=command, timeout=1500)]}
+        groups = hooks.get(event, [])
+        changes.need(path, isinstance(groups, list), event, 'a list')
+        for other in groups:
+            changes.need(path, isinstance(other, dict) and isinstance(other.get('hooks'), list), event, 'a list of hook groups')
+        for key, entries in hooks.items():
+            for other in entries if isinstance(entries, list) else ():
+                if not isinstance(other, dict) or not isinstance(other.get('hooks'), list) or key == event and other == group:
+                    continue
+                if any(isinstance(one, dict) and one.get('name') == name for one in other['hooks']):
+                    raise changes.unclear(path, f'Another hook already uses {name}. Rename it or leave Gemini out of setup.')
+        additions.append([['hooks', event + '[]'], group])
+    return 'Gemini', 'json', path, additions
+
+
 def _plan(answers, log):
     """Every change to a file outside bld's own folder, by group. Reads all of them first, and refuses with one line for each unclear one."""
     folders, only_joined = [one['folder'] for one in answers['projects']], answers.get('only_joined')
@@ -1207,13 +1245,17 @@ def _plan(answers, log):
     for group, path, target in _skill_links(answers, log)[0]:
         add(group, 'link', path, target)
     steps = [] if only_joined else [lambda: _window_settings(answers, True)]
+    if 'gemini' in answers['agents']:
+        steps.append(lambda: add(*_gemini_hooks(answers['gemini'])))
     if 'claude' in answers['agents'] or _joined():
         steps.append(claude)
     if 'ultimate' in answers['agents']:
         steps += [lambda one=one: project(one) for one in answers['projects'] if one['port']]
         add(ULTIMATE, 'folder', _ultimate('extensions/bld'), os.path.join(source, 'addons/ultimate'))
     add(SHARED, 'link', os.path.join(os.path.expanduser('~'), '.local/bin/bld'), _in_home('program/bld'))
-    for path, text in (services.lanes_file(folders) if only_joined else services.files(_node(), _in_home('window', answers['commit']), _in_home('project'), folders)).items():
+    extra = {'gemini': answers['gemini']['home']} if 'gemini' in answers['agents'] else {}
+    files = services.lanes_file(folders) if only_joined else services.files(_node(), _in_home('window', answers['commit']), _in_home('project'), folders, **extra)
+    for path, text in files.items():
         add(SHARED, 'file', path, text)
     for step in steps:
         try:
@@ -1315,7 +1357,7 @@ def _rows(plan, dropped, inside, log):
     """The same list for the page. Only a service file comes with its text: settings can hold keys of the person's."""
     groups = {**{one['path']: one['group'] for one in plan}, **{path: log['paths'][path]['group'] for path in dropped}}
     texts = {one['path']: _what(one)[1] for one in plan}
-    return [{'group': "In bld's own folder" if (path + '/').startswith(_in_home() + '/') else groups[path] if groups.get(path) in (CLAUDE, ULTIMATE) else 'On this computer',
+    return [{'group': "In bld's own folder" if (path + '/').startswith(_in_home() + '/') else groups[path] if groups.get(path) in (CLAUDE, ULTIMATE, 'Gemini') else 'On this computer',
              'path': _line(_short(path)), 'what': _line(what), 'text': texts.get(path) or None} for path, what, _ in _paths(plan, dropped, inside, log)]
 
 
@@ -1331,7 +1373,7 @@ def _choices(answers, count):
     extras += ['Show Telemetry'] * bool(answers.get('telemetry'))
     return [_line(f'{name if number == 0 else "":10} {one}') for name, ones in (
         ('Projects', [one['folder'] for one in answers['projects']]),
-        ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': 'Pi Durable', 'codex': 'Codex'}[one] for one in answers['agents'])]),
+        ('Agents', [' and '.join({'claude': CLAUDE, 'ultimate': 'Pi Durable', 'codex': 'Codex', 'gemini': 'Gemini'}[one] for one in answers['agents'])]),
         ('May open', [f'{name}  {", ".join(addresses)}' for name, addresses in devices.items()] or ['no device may open bld' if unread(_answers()) else 'no device yet']),
         ('Login', [answers['owner']]), *([('Computers', [f'{one["ssh"]}  its lanes too, once it has joined' for one in answers['fleet']])] if answers.get('fleet') else []), ('Extras', extras or ['none']), ('Changes', [f'{count}, as on the page'])) for number, one in enumerate(ones)]
 
@@ -1421,7 +1463,8 @@ def _agreed(prepared, inside, last=''):
 def _what(change):
     """(what a change is, its whole text when there is more to see)"""
     if change['kind'] == 'json':
-        return changes.difference(change['path'], change['value']), ''
+        note = 'These hooks only report the active chat and lane state. ' if change.get('group') == 'Gemini' else ''
+        return note + changes.difference(change['path'], change['value']), ''
     if change['kind'] == 'file':
         if services.telemetry_job(change['path']):
             return 'a service file for Telemetry, which counts every five minutes', change['text']
@@ -1926,7 +1969,7 @@ def _carry_out(way, prepared, old, listed=None):
             for text in filter(None, changes.put_back(path, log)):
                 print(text)
     results = {group: _make_group(group, plan, log) for group in
-               [SHARED] + [CLAUDE] * ('claude' in answers['agents']) + [ULTIMATE] * ('ultimate' in answers['agents'])}
+               [SHARED] + [CLAUDE] * ('claude' in answers['agents']) + [ULTIMATE] * ('ultimate' in answers['agents']) + ['Gemini'] * ('gemini' in answers['agents'])}
     if on:
         try:
             if problem or _make_group(telemetry.GROUP, plan, log):

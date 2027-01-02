@@ -130,7 +130,7 @@ def missing_gate():
     return [name for name, value in gate().items() if f'{name}={value}' not in given]
 
 
-def files(node, release, project, projects):
+def files(node, release, project, projects, gemini=None):
     """The service files as {path: text}. `bin/ultimate.ts` in a release folder is the one shape that caller.py accepts.
 
     `env -i` drops what systemd or launchd pass on, and then becomes Node itself, so the service's main process is Node.
@@ -141,6 +141,8 @@ def files(node, release, project, projects):
     small, claude = _environment(projects), program('claude')
     window = {**small, 'ULTIMATE_USER_HOME': user_home(), 'ULTIMATE_HOME': data(project),
               'ULTIMATE_BUILTIN_EXTENSIONS': '1', **({'PI_CLAUDE_CODE_COMMAND': claude} if claude and _closed(claude, projects) else {})}
+    if gemini:
+        window['GEMINI_CLI_HOME'] = gemini
     if MAC:
         window.update(gate())
     command = [*clean, *(f'{name}={value}' for name, value in window.items()),

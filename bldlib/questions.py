@@ -27,8 +27,8 @@ PICTURE_PIXELS = 40000000
 KINDS = ('spending', 'deletion', 'external-message', 'credentials')
 ONLY_BLD_SAYS = 'once and only as quoted'
 KEY = re.compile('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
-AGENTS = ('claude', 'codex', 'ultimate', 'ultimate.ts')
-AGENT_SCRIPTS = ('/claude-code/cli.js', '/bin/codex.js', '/server/main.ts')
+AGENTS = ('claude', 'codex', 'gemini', 'ultimate', 'ultimate.ts')
+AGENT_SCRIPTS = ('/claude-code/cli.js', '/bin/codex.js', '/gemini-cli/bundle/gemini.js', '/server/main.ts')
 
 HELP = '''Ask the owner. The question shows in their window and this command returns its ID at once.
 The answer arrives later as a message, so carry on with what does not depend on it.
@@ -341,7 +341,7 @@ def _by_owner(db):
     Where /proc hides the processes of other accounts (hidepid), one of those above this command, other than the first, is a no."""
     if not procs.at_a_terminal():
         return False
-    known = {row['pid']: row['started'] for row in db.execute("SELECT pid, started FROM sessions WHERE state != 'ended'")}
+    known = {row['pid']: row['started'] for row in db.execute("SELECT pid, started FROM sessions WHERE state != 'ended' UNION ALL SELECT pid, started FROM starts")}
     try:
         return not any(_is_agent(words) or pid in known and procs.alive(pid, known[pid]) for pid, words in procs.above().items())
     except (OSError, ValueError):  # What cannot be found out is a no.

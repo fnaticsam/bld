@@ -16,7 +16,7 @@ const signInLink = (link) => /^https:\/\/login\.tailscale\.com\/[A-Za-z0-9/_-]+$
 const $ = (q, el = document) => el.querySelector(q)
 const list = (l) => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`
 const base = (path) => path.split('/').at(-1)
-const AGENTS = { claude: 'Claude Code', ultimate: 'Pi Durable', codex: 'Codex' }
+const AGENTS = { claude: 'Claude Code', ultimate: 'Pi Durable', codex: 'Codex', gemini: 'Gemini' }
 
 // `pass` holds the secret and the proof while setup runs. `S` is what the page shows: `S.s` the last state, `S.a` the answers as ticked.
 let pass = null, calls = new AbortController()
@@ -316,7 +316,7 @@ const SCREENS = {
     const missing = S.s.agents?.filter((a) => !a.there) ?? [], none = missing.length > 1
     return { step: 3, c: 'pink', t: 'Agents', h: 'Which agents?', p: 'Pi Durable agents come with bld. Your agents’ logins and chats stay as they are.',
       art: html`${has('claude') ? face(S.saw === 'claude' ? 'pop' : '') : DASH}${has('ultimate') ? face(`pale ${S.saw === 'ultimate' ? 'pop' : ''}`, '#7341ce') : DASH}`,
-      work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id]) : tick('agents', a.id, AGENTS[a.id], small(a.id === 'codex' ? noCodex : none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
+      work: html`${S.s.agents ? html`<ul class="rows">${S.s.agents.map((a) => a.there ? tick('agents', a.id, AGENTS[a.id], a.id === 'gemini' ? small('Local lanes only. Hooks observe state and chat identity. Write and answer in Gemini.') : '') : tick('agents', a.id, AGENTS[a.id], small(a.id === 'codex' ? noCodex : none ? 'Not installed' : 'Not installed. You can do without it'), { off: true }))}</ul>` : html`<p class="none">Looking for your agents</p>`}
         ${missing.some((a) => a.command) && html`<p class="text">To get ${missing.length > 1 ? 'one' : 'it'}, run this in a second terminal:</p>${missing.map((a) => cmd(a.command))}`}${missing.length > 0 && again}`,
       main: { ...next('fleet'), off: !S.a.agents.some(there) }, note: S.a.agents.some(there) ? '' : 'Choose at least one', back: back('projects') }
   },
@@ -357,9 +357,11 @@ const SCREENS = {
   changes() {
     const plan = S.s.plan, old = S.s.again && S.s.saved && answers(S.s.saved), busy = S.s.terminal?.waits === 'cancel'
     const groups = [...new Set(plan?.rows.map((r) => r.group))]
+    const hooks = plan?.rows.find((r) => r.group === 'Gemini')
     return { step: 7, c: 'blue', t: 'What will change', h: 'This will change.', p: html`Nothing is written yet. Later, <code>bld undo</code> puts your files back.`, art: BOSS,
       work: html`${rowsOf(answers(S.a).filter((row, i) => !old || row[2] !== old[i][2]))}
         <ul class="know">${plan?.download && html`<li>${LOAD}<span>Downloads about 700 MB.</span></li>`}${!S.s.again && html`<li>${POWER}<span>Starts by itself when ${S.s.mac ? 'you log in' : 'the computer starts'}.</span></li>`}<li>${KEEP}<span>Your agents’ chats and logins stay as they are.</span></li></ul>
+        ${hooks && !S.files && html`<div class="files"><h2>Gemini</h2><ul><li><code>${hooks.path}</code>${hooks.what}</li></ul></div>`}
         ${plan && html`<div class="links"><button type="button" class="under" data-do="files" data-k="files" aria-expanded="${String(S.files)}">${S.files ? 'Hide' : 'Show'} ${plan.rows.length === 1 ? 'the one change' : `all ${plan.rows.length} changes`}</button></div>`}
         ${plan && S.files && html`<div class="files">${groups.map((g) => html`<h2>${g}</h2><ul>${plan.rows.filter((r) => r.group === g).map((r) => html`<li><code>${r.path}</code>${r.what}${r.text && html`<details><summary>Show its text</summary><pre>${r.text}</pre></details>`}</li>`)}</ul>`)}</div>`}`,
       main: plan ? { label: 'Make these changes', act: 'make', off: busy } : null, wait: 'Reading your files', back: S.s.again ? 'again' : 'extras',
@@ -426,7 +428,7 @@ const SCREENS = {
   question() {
     const { name, is, answer, open: command, say } = S.s.lane, off = is === 'off', asks = is === 'asks', done = is === 'answered', failed = is === 'failed', runs = !off && !asks && !done && !failed
     if (!has('claude')) return {
-      step: 10, c: 'pink', t: 'Your first task', h: has('ultimate') ? 'Give your Pi Durable agent a task.' : 'Give Codex a task.', art: face(off ? 'sleep' : ''),
+      step: 10, c: 'pink', t: 'Your first task', h: has('ultimate') ? 'Give your Pi Durable agent a task.' : has('codex') ? 'Give Codex a task.' : 'Give Gemini a task.', art: face(off ? 'sleep' : ''),
       work: failed ? html`<p>${name} did not start. Run <code>bld check</code> for help.</p>` : command && is !== 'starting'
         ? html`<p>Open ${name} in a terminal.</p>${cmd(command)}<p>Give it this task.</p>${cmd(say)}` : null,
       main: off ? { label: `Start ${name}`, act: 'start' } : is === 'starting' ? null : { label: 'Continue', act: 'skip' },

@@ -13,6 +13,31 @@ MINE, THEIRS = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-
 
 
 class Lanes(unittest.TestCase):
+    def test_gemini_observes_only_a_matching_chat(self):
+        from bldlib import gemini, setup
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home, GEMINI_SESSION_ID=MINE), store.notebook() as db, \
+                mock.patch.multiple(lanes.procs, born=str, parent=lambda _: 42, program=lambda pid: '/gemini' if pid == 42 else '/sh'), \
+                mock.patch.multiple(lanes, _claude_sessions=lambda _: [], _setup=lambda _: dict(home=home, real='/gemini')):
+            lanes._save_lane(db, 'garden', 'gemini', 'garden', home, True)
+            db.execute("INSERT INTO starts VALUES ('garden', 42, '42')")
+            chat = home + '/.gemini/tmp/project/chats/session.jsonl'
+            os.makedirs(os.path.dirname(chat))
+            changes.write(chat, store.as_json(dict(sessionId=MINE)) + '\n')
+            with mock.patch.multiple(sys, argv=['hook', home], stdin=mock.DEFAULT) as fake:
+                fake['stdin'].buffer.read.return_value = store.as_json(dict(session_id=MINE, transcript_path=chat, hook_event_name='BeforeAgent', timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())))
+                gemini._hook()
+            self.assertTrue(dict(agent='gemini', chat_file=chat, session_id=MINE, state='working').items() <= lanes.feed(db)['lanes'][0].items())
+            changes.write(chat, store.as_json(dict(sessionId=THEIRS)) + '\n')
+            self.assertNotIn('session_id', lanes.feed(db)['lanes'][0])
+            self.assertRaisesRegex(store.Refused, 'Gemini', messages.save, db, 'owner', 'hello', 'garden')
+            old, log = '{ /* mine */ "theme" : "dark", "hooks": {"AfterAgent":[{"hooks":[]}]}}', changes.journal()
+            changes.write(home + '/.gemini/settings.json', old)
+            group, kind, path, value = setup._gemini_hooks(dict(home=home))
+            changes.make(changes.finish(dict(group=group, kind=kind, path=path, value=value), log), log)
+            changes.write(path, changes._bytes(path).decode().replace('dark', 'light'))
+            changes.put_back(path, log)
+            self.assertEqual(changes._bytes(path).decode(), old.replace('dark', 'light'))
+
     def test_codex_has_no_mail_or_lane_authority(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home), store.notebook() as db, \
                 mock.patch.multiple(lanes.procs, born=lambda pid: str(pid), ancestors=lambda pid=None: [42] if pid else [43, 42]):

@@ -34,6 +34,7 @@ Names, arguments and results are fixed. Until a part is there, build against thi
 `lanes`:
 - `current(db) -> Row|None`: the live session row the calling process belongs to, found by walking up its parents to a registered pid with the same start time. `CLAUDE_CODE_SESSION_ID`, when set, must agree, else None.
 - Codex uses only `starts`. Its descendants cannot register or use `current`. A running local lane has `pid`, `socket` and tmux `session` in the feed. A matched chat adds equal `session_id` and `thread_id`. The newest locked rollout wins. No match means `unknown`.
+- Gemini uses the same process and mailbox rules. In format 1 a Codex row with port -1 means Gemini. Use `lanes.agent_of(row)` for the agent name. Only local feeds include `agent: "gemini"`. A verified hook and recording add `session_id` and absolute `chat_file` together. The window must check both again and never search for a chat.
 - `find(db, name, *, message=False) -> Row`: an exact id wins unless `message=True`, when a name matching another lane's id requires a choice using `id:<lane id>`. Refuses `no_lane` and `several_lanes` (and lists them).
 - `live(db, lane_id) -> Row|None`: its running session, newest first, checked with `procs.alive`.
 - `label(row) -> str`: the short name to show.

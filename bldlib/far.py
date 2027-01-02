@@ -324,7 +324,7 @@ def _list(include_codex=False):
         asking = [threading.Thread(target=lambda row=row: states.update({row['id']: lanes._ultimate_state(row)}), daemon=True) for row in rows if row['id'] in live]
         for one in asking:
             one.start()
-        found = lanes.feed(db, 1, codex_lanes=include_codex)
+        found = lanes.feed(db, 1, codex_lanes=include_codex, local=False)
         for lane in found['lanes']:
             lane.pop('repo', None)
             if lane['agent'] == 'codex':

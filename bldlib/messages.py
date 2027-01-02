@@ -112,7 +112,8 @@ def save(db, sender, text, to_lane, to_session=None, type='note', reply_to=None,
             return mcp.recipient(row)
         lane = _lane(db, lane_id)
         if lane and lane['provider'] == 'codex':
-            raise Refused('codex', 'Write in Codex itself. This lane cannot receive messages through bld.')
+            agent = lanes.agent_of(lane)
+            raise Refused(agent, f'Write in {agent.title()} itself. This lane cannot receive messages through bld.')
         return lane
 
     lane = destination(to_lane)
@@ -386,10 +387,11 @@ def _login_first(fix):
 
 def health(db):
     """One entry for messages as a whole, or one for every lane that takes none."""
-    found, running, has_codex = [], 0, False
+    found, running, read_only = [], 0, set()
     for lane in db.execute('SELECT * FROM lanes ORDER BY name').fetchall():
         if lane['provider'] == 'codex':
-            has_codex = has_codex or codex.running(db, lane['id']) is not None
+            if codex.running(db, lane['id']):
+                read_only.add(lanes.agent_of(lane).title())
             continue
         why, open_now = stuck(db, lane), lanes.live(db, lane['id']) is not None
         running += open_now
@@ -397,8 +399,8 @@ def health(db):
             found.append({'part': 'messages', 'state': 'broken',
                           'text': f'{_title(db, lane["id"])} {REASONS[why["reason"]]}, for {_ago(time.time() - why["since"])}.',
                           'fix': _login_first(why['fix']) if why['reason'] == 'lane_closed' else why['fix']})
-    if has_codex:
-        text = 'Codex lanes take no messages.'
+    if read_only:
+        text = ' and '.join(sorted(read_only)) + ' lanes take no messages.'
         if running and not found:
             text += ' Every other running lane takes messages.'
         found.append({'part': 'messages', 'state': 'working' if running and not found else 'off', 'text': text, 'fix': None})
