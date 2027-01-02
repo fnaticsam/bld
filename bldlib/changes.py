@@ -364,6 +364,8 @@ def _holder(folder, until=None):
         if int(pid) == os.getpid():  # It has the folder open too, to ask for it.
             continue
         words = procs.arguments(int(pid)) or []
+        if any(os.path.basename(word) == 'lane-start' for word in words):
+            return f'bld start (process {pid})', 'wait for the window to finish starting a lane'
         at = next((at for at, word in enumerate(words) if os.path.basename(word) == 'bld'), None)
         if at is not None and words[at + 1:]:
             return f'{store.shown(" ".join(["bld", *words[at + 1:at + 2 + (words[at + 1] == "phone")]]))} (process {pid})', (

@@ -885,7 +885,11 @@ def _serve():
         raise store.Refused('no_server', "Lanes on a Mac must start in the session of its own screen, or Claude Code is signed out there. "
                             'Run once: bld setup. Or start this lane in the Terminal app on the Mac itself.')
     small = {name: os.environ[name] for name in ('HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR') if name in os.environ}
-    subprocess.Popen(server_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    command = server_command()
+    if not procs.MAC and _in_window(os.getpid()):  # A scope of its own, so that the lanes go on when the window stops.
+        command = ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--', *command]
+        small['XDG_RUNTIME_DIR'] = f'/run/user/{os.getuid()}'
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd='/', env=small)
     until = time.monotonic() + 5
     while (left := until - time.monotonic()) > 0:
@@ -971,7 +975,7 @@ exec "$@"
 """
 
 
-def _run(db, lane_id, terminal, folder, command, ultimate=False, read_only=False):
+def _run(db, lane_id, terminal, folder, command, ultimate=False, read_only=False, record=None):
     _serve()
     environment = _environment(ultimate)
     update = list(environment)
@@ -980,6 +984,8 @@ def _run(db, lane_id, terminal, folder, command, ultimate=False, read_only=False
         update += [name for line in _ask_tmux('-N', 'show-environment', '-g', env=environment, starting=True).stdout.splitlines()
                    if (name := line.partition('=')[0]) and re.fullmatch('[A-Za-z_][A-Za-z0-9_]*', name) and _window_variable(name)]
     until = time.clock_gettime(time.CLOCK_MONOTONIC) + 15
+    if record:
+        command = ['/bin/sh', '-c', '[ "$(pwd -P)" = "$1" ] || exit 1; shift; exec "$@"', 'bld', folder, *command]
     channel = terminal + '-' + store.new_id()
     program = ['/bin/sh', '-c', WAIT, 'bld', folder, sys.executable, _tmux()[0], _socket(), channel, str(until), *command]
     # tmux copies the named variables from its caller, so no value shows up in the argument list of a program.
@@ -997,6 +1003,8 @@ def _run(db, lane_id, terminal, folder, command, ultimate=False, read_only=False
         raise _start_unknown()
     with store.write(db):
         db.execute('INSERT OR REPLACE INTO starts VALUES (?, ?, ?)', (lane_id, pid, started))
+    if record:
+        record(pid, started)
     left = until - time.clock_gettime(time.CLOCK_MONOTONIC)
     if left <= 0 or _ask_tmux('wait-for', '-S', channel, limit=left, starting=True).returncode:
         raise _start_unknown()
@@ -1048,7 +1056,7 @@ def command_start(arguments):
     return 0
 
 
-def _start(name, agent, folder, task=None):
+def _start(name, agent, folder, task=None, *, record=None):
     """Opens a lane, a Claude Code with its first `task`. Returns whether it waits for its owner, the command that shows it, and its folder."""
     if folder is not None:
         agent = agent or 'claude'
@@ -1069,7 +1077,7 @@ def _start(name, agent, folder, task=None):
             lane_id = _lasting_id(db, agent, folder, name)
             _available(db, agent, name, lane_id)
             if agent in READ_ONLY:
-                if agent == 'gemini':
+                if agent == 'gemini' and not record:
                     from bldlib import caller
                     if caller.who():
                         raise store.Refused('gemini', 'Start Gemini in a local terminal with bld start NAME --agent gemini FOLDER.')
@@ -1098,12 +1106,14 @@ def _start(name, agent, folder, task=None):
                 _available(db, agent, name, lane_id)
                 _save_lane(db, lane_id, agent, name, folder, True)
             try:
-                _run(db, lane_id, terminal, folder, command, agent == 'ultimate', agent in READ_ONLY)
+                _run(db, lane_id, terminal, folder, command, agent == 'ultimate', agent in READ_ONLY, record)
             except BaseException:
                 if agent in READ_ONLY:
                     _close_pane(terminal, codex.running(db, lane_id))
                 raise
         look = _to_open(db, name, lane_id)
+        if record:
+            return False, look, folder  # The window checks the process and waits for the hook itself.
         if agent == 'ultimate':
             _wait_for_ultimate(db, name, folder, terminal, look)
         elif agent == 'claude':
@@ -1269,23 +1279,30 @@ def command_close(arguments):
         raise store.Refused('gone', 'Cannot find the pane that started this agent. Nothing was closed.')
 
 
-def _close_pane(terminal, start):
+def _matching_pane(terminal, start):
     if start:
         panes = _ask_tmux('list-panes', '-s', '-t', '=' + terminal, '-F', '#{pane_id} #{pane_pid}')
         for line in panes.stdout.splitlines():
             pane, pid = line.split()
             if pid == str(start['pid']) and procs.alive(start['pid'], start['started']):
-                closed = _ask_tmux('if-shell', '-F', '-t', pane, '#{==:#{pane_pid},' + pid + '}',
-                                   'kill-pane -t ' + pane, 'display-message -p changed')
-                if closed.returncode or closed.stdout.strip():
-                    return False
-                until = time.monotonic() + 5
-                while procs.alive(start['pid'], start['started']):
-                    left = until - time.monotonic()
-                    if left <= 0:
-                        raise store.Refused('lane_runs', f'The pane closed but agent process {pid} is still running.')
-                    time.sleep(min(0.1, left))
-                return True
+                return pane
+
+
+def _close_pane(terminal, start):
+    pane = _matching_pane(terminal, start)
+    if pane:
+        pid = str(start['pid'])
+        closed = _ask_tmux('if-shell', '-F', '-t', pane, '#{==:#{pane_pid},' + pid + '}',
+                           'kill-pane -t ' + pane, 'display-message -p changed')
+        if closed.returncode or closed.stdout.strip():
+            return False
+        until = time.monotonic() + 5
+        while procs.alive(start['pid'], start['started']):
+            left = until - time.monotonic()
+            if left <= 0:
+                raise store.Refused('lane_runs', f'The pane closed but agent process {pid} is still running.')
+            time.sleep(min(0.1, left))
+        return True
     return False
 
 

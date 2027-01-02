@@ -14,6 +14,29 @@ MINE, THEIRS = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-
 
 
 class Lanes(unittest.TestCase):
+    def test_window_starts(self):
+        from bldlib import caller, lane_start
+        def launch(db, lane, terminal, folder, command, ultimate, read_only, record):
+            db.execute("INSERT INTO starts VALUES (?,42,'42')", (lane,))
+            record(42, '42')
+            if agent == 'claude': lanes.register(db, agent, MINE, 42, folder, 'garden')
+            self.assertNotEqual(os.getpid(), parent); os._exit(42)
+        def tap(**more): return lane_start.handle('start', **{**key, 'agent': agent, **more}, kind='project', project='garden')
+        for agent in ('claude', *lanes.READ_ONLY):
+            with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, BLD_HOME=home), mock.patch.object(caller, 'allowed') as allowed, \
+                    mock.patch.object(changes, '_holder', return_value=('bld start (process 42)', 'wait')), mock.patch.multiple(lanes, _runs=lambda _: False, _program=str, _matching_pane=lambda *_: '%1', _run=launch), \
+                    mock.patch.multiple(codex, command=mock.DEFAULT, launched=lambda _: True), mock.patch.multiple(lanes.procs, born=str, ancestors=lambda _: []):
+                parent, folder, key = os.getpid(), home + '/garden', dict(actor='ultimate:me', host=lanes._host_now(), request='a' * 64)
+                os.symlink(home, folder)
+                for enabled, allowed.return_value, code in ((False, True, 'disabled'), (True, False, 'forbidden'), (True, True, 'folder')):
+                    changes.write(home + '/settings.json', store.as_json(dict(window_starts=enabled, projects=[dict(folder=folder)], agents=list(lanes.AGENTS))))
+                    self.assertEqual(tap()['code'], code)
+                os.unlink(folder); os.mkdir(folder)
+                children = [os.fork() or os._exit(int(tap()['result'] != 'opened')) for _ in range(2)]
+                self.assertEqual(sorted(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) for pid in children), [0, 42])
+                self.assertEqual([lane_start.handle('started', **key)['result'], tap(request='b' * 64)['result']], ['opened', 'opened'])
+                self.assertEqual(tap(agent='codex' if agent == 'claude' else 'claude', request='c' * 64)['code'], 'taken')
+                with mock.patch.object(lanes.procs, 'born', return_value='later'): self.assertEqual(tap()['code'], 'ended')
     def test_gemini_observes_only_a_matching_chat(self):
         from bldlib import gemini, setup
         from bldlib import owner

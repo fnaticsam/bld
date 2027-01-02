@@ -44,6 +44,7 @@ It asks for:
 - the devices that may open bld: your phone and your laptop. A phone that is not in Tailscale yet comes later, in step 4. While Tailscale is off or not signed in on this computer, `bld setup --terminal` still goes on without a phone. **Never choose a computer that runs agents.** A program there could open bld in your name;
 - whether Claude Code lanes may use six bld commands without asking you: send, read, reply, ask, withdraw and verify. If you say no, a lane that wants to reply waits for you in its terminal;
 - whether you want the three starter skills: Grill Me, Quiet UI and Feedback. Setup links them for the agents you chose, and leaves a skill of your own with the same name alone. Say no at a later setup and the links go.
+- whether a phone you let in can start agents in the folders you chose. This starts off.
 - whether to show [Telemetry](#telemetry). It starts off.
 
 The first setup downloads about 700 MB from npm and GitHub. If that breaks off, run it again: what is already downloaded is kept.
@@ -93,7 +94,11 @@ bld answers on
 
 Pi Durable agents have no such switch: a device you let in can answer them, write to them and pause them immediately.
 
-Start a lane. It keeps running when you close the terminal:
+If you allowed phone starts, tap **+** in the window. Choose a project and, if there is a choice, an agent. The phone remembers that choice. You can give Claude Code a first message while phone answers are on.
+
+The lane takes the folder’s name. If it is running, tap **Open**. A new start opens a fresh chat. For another name, use the terminal. If the agent asks you to sign in or trust the folder, run `bld open NAME` on the main computer and answer there.
+
+To start a lane in the terminal, run the following command. The lane keeps running when you close the terminal.
 
 ```sh
 bld start finance-app ~/projects/finance-app

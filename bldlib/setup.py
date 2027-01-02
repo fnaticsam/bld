@@ -25,10 +25,10 @@ from bldlib import changes, check, codex, lanes, messages, phone, procs, questio
 # The window has a repository of its own. Each release of bld names the exact commit that belongs to it.
 WINDOW_SOURCE = 'https://github.com/fnaticsam/bld-window'
 PROGRAM_SOURCE = 'https://github.com/fnaticsam/bld'  # Where another computer gets bld from.
-WINDOW_COMMIT = '0cf84634a3fc246e3b3f12a6c6ea4ced1229d97f'
+WINDOW_COMMIT = 'd22ba2783c8c64419ed80b672ea37eedacf88b09'
 COLORS = '#7341ce', '#2f7d5b', '#b4541a', '#2563a8', '#a8326b', '#7a6a12'
 # Everything bld makes in its own folder: by setup, by its commands, and what the person may want to keep.
-FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry', 'gemini'
+FOLDERS = 'program', 'window', 'project', 'user', 'backups', 'pictures', 'computers', 'seals', 's', 'telemetry', 'gemini', 'lane-starts'
 KEEPS = 'notebook.sqlite3', 'notebook.sqlite3-wal', 'notebook.sqlite3-shm', 'errors.log', 'pictures'
 LAST = 'backups', 'settings.json', 'program', 'setup.json'  # Undo needs these to go on after a failure.
 NAMES = {*FOLDERS, *KEEPS, *LAST, 'window.log', 'cards-read', 'lanes', 'main.json', 'main.word', 'far.log', 'far.log.old', 'far.lock'}
@@ -542,7 +542,7 @@ class Finder:
         self._unseen([one['addresses'] for one in reported if one['addresses']], self.still_listed(malformed))
         return {'projects': projects, 'agents': self.suggested(),
                 'devices': list(dict.fromkeys(self.first.get(one, one) for one in map(check.plain, self.still_listed(malformed)))), 'allow': self.old['allow'], 'skills': self.old['skills'],
-                'telemetry': self.old.get('telemetry') is True, 'fleet': self.old.get('fleet', [])}
+                'window_starts': self.old.get('window_starts') is True, 'telemetry': self.old.get('telemetry') is True, 'fleet': self.old.get('fleet', [])}
 
     def tailscale(self):
         status = check.tailscale('status', '--json')
@@ -786,7 +786,7 @@ def _unseen(answers, old):
 def checked(given, old, finder=None):
     """The full answers for what a person chose, or a refusal. Every way of asking ends here.
 
-    `given` is {'projects', 'agents', 'devices', 'allow', 'skills', 'telemetry'}, and 'fleet' where that was asked. The terminal adds 'owner' and 'ports'. The page gives its
+    `given` is {'projects', 'agents', 'devices', 'allow', 'skills', 'window_starts', 'telemetry'}, and 'fleet' where that was asked. The terminal adds 'owner' and 'ports'. The page gives its
     `finder`: then only what that one showed, or an earlier setup saved, can be chosen."""
     status, folders = check.tailscale('status', '--json'), []
     for one in given['projects']:
@@ -836,6 +836,7 @@ def checked(given, old, finder=None):
         if not known['codex']:
             raise store.Refused('no_agent', f'Codex must belong to you or root, and no other account may change it. If it is yours, run this, then set up again: chmod go-w {shlex.quote(os.path.realpath(program))}')
     return {**known, **({'fleet': fleet} if fleet else {}), 'projects': projects, 'agents': agents, 'owner': _read_login(owner), 'devices': devices, 'allow': claude and given['allow'],
+            'window_starts': given.get('window_starts') is True,
             'telemetry': given.get('telemetry') is True, 'skills': given['skills'], 'port': window_port, 'https': https, 'ultimate': [one['folder'] for one in projects if one['port']], 'commit': _release()[1]}
 
 
@@ -893,10 +894,11 @@ class TerminalWay:
         for name, (_, text) in SKILLS.items():
             print(f'  {name}: {text}')
         skills = _yes('Add the three starter skills?', 'y' if old.get('skills', True) else 'n')
+        starts = _yes('Let an admitted phone start agents in the project folders chosen here?', 'y' if old.get('window_starts') is True else 'n')
         print('\n' + telemetry.EXPLAIN + '.')
         show = _yes('Show Telemetry?', 'y' if old.get('telemetry') is True else 'n')
         finder.chosen = devices
-        return {'telemetry': show, 'projects': folders, 'agents': agents, 'ports': ports, 'owner': owner, 'devices': devices, 'allow': allow, 'skills': skills}
+        return {'window_starts': starts, 'telemetry': show, 'projects': folders, 'agents': agents, 'ports': ports, 'owner': owner, 'devices': devices, 'allow': allow, 'skills': skills}
 
     def agree(self, prepared, again=False):
         """Whether the owner says yes to exactly this. `again` is the second look, after the window was installed."""
@@ -1374,6 +1376,7 @@ def _choices(answers, count):
     for address in answers['devices']:
         devices.setdefault(names.get(address, unnamed), []).append(address)
     extras = ['Claude Code may use six commands of bld without asking'] * bool(answers['allow']) + ['three starter skills'] * bool(answers['skills'])
+    extras += ['An admitted phone can start agents in the project folders chosen here'] * bool(answers.get('window_starts'))
     extras += ['Show Telemetry'] * bool(answers.get('telemetry'))
     return [_line(f'{name if number == 0 else "":10} {one}') for name, ones in (
         ('Projects', [one['folder'] for one in answers['projects']]),

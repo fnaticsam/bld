@@ -39,8 +39,9 @@ Choose your projects in the browser. Keep the terminal open. Setup shows every c
 
 [Connect your phone and try your first question](docs/start.md). On a Mac, run `bld phone add` and enter the code on your phone.
 
-## Who can answer
+## What your phone can do
 
+- **Start a lane.** This is off by default. Turn it on in `bld setup` to let an admitted phone start Claude Code, Codex or Gemini with **+**. Only the agents and folders you chose on the main computer are available.
 - **Access.** Only devices you let in can open the window over your own Tailscale network. No public address. No account with us.
 - **Claude Code.** Your phone can read immediately. It can answer only after you say yes in a terminal. Approve during setup or run `bld answers on`. For a joined computer, run `bld join` there. Permission lasts 30 days.
 - **Pi Durable agents** have no such switch. A device you let in can answer them, write to them and pause them immediately.
